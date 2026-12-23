@@ -9,12 +9,12 @@ priv struct Tile { layer: Obj, area: core.Area, shown: bool, filled: bool }
 
 /// What the mouse is doing between down and up.
 @derive(Copy, Eq)
-priv enum Drag { Nothing, Drawing, Cropping, Moving, Pulling { handle: u64 }, Panning }
+priv enum Drag { Nothing, Drawing, Cropping, Moving, Pulling { handle: u64 }, Panning, Leaving }
 
 pub struct Editor {
     window: Obj, view: Obj, hand: Obj, root: Obj
     /// The colored ground, the picture cut to its crop, and what lies on top but isn't part of it.
-    ground: Obj, paper: Obj, frame: Obj, knobs: [Obj; 4]
+    ground: Obj, paper: Obj, frame: Obj, knobs: [Obj; 4], guides: [Obj; 2]
     bar: Obj, lights: Vec<Obj>, tiles: Vec<Tile>
     /// The original, shown as it is where no mark lies over it.
     base: Obj, original: Obj
@@ -24,6 +24,8 @@ pub struct Editor {
     /// and the place whose relatives are out.
     fronts: [u64; 9], pressed: Option<(u64, u64)>, out: Option<u64>, shelf: Obj
     drag: Drag, from: core.Pt, last: core.Pt, crop: Option<core.Area>
+    /// Where the button went down in the window, and the lines something snapped to.
+    down: Spot2, guide_x: Option<f32>, guide_y: Option<f32>
     /// The field for typing, while there is one, and where its text goes.
     field: Option<Obj>, field_at: core.Pt
     /// Whether the clipboard still lacks the latest change.
@@ -31,7 +33,7 @@ pub struct Editor {
 }
 
 /// What the app has to do after an event.
-pub enum Outcome { Nothing, Changed, Save, SaveAs, Close }
+pub enum Outcome { Nothing, Changed, Save, SaveAs, Close, DragOut }
 
 /// Backdrops to go through, ending with none.
 const GROUNDS: [(u32, u32); 3] = [(0x2C2C30, 0x141416), (0xE51732, 0x5A0A1C), (0x0A84FF, 0x30D158)]
@@ -74,6 +76,8 @@ pub fn open_editor(png: Obj, free: Rect, scale: f64, hand: Obj, quiet: bool) -> 
         Mac.set_border_width(k, 1.5)
         Mac.set_radius(k, 4.5)
     }
+    let guides = [new_layer(root), new_layer(root)]
+    for g in guides { Mac.set_layer_color(g, color(core.ACCENT, 0.8)); Mac.set_hidden(g, true) }
     let bar = new_layer(root)
     Mac.set_layer_color(bar, color(0x1E1E20, 1.0))
     let shelf = new_layer(root)
@@ -81,9 +85,9 @@ pub fn open_editor(png: Obj, free: Rect, scale: f64, hand: Obj, quiet: bool) -> 
     Mac.set_radius(shelf, 8.0)
     Mac.set_hidden(shelf, true)
     let e = Editor {
-        window, view, hand, root, ground, paper, frame, knobs, bar, lights: [], tiles: [],
+        window, view, hand, root, ground, paper, frame, knobs, guides, bar, lights: [], tiles: [],
         base, original, edit: core.Edit.of(shape, clear), glass: core.Glass { x: 0.0, y: 0.0, zoom: 1.0 }, w: a.w, h: a.h, scale,
-        tool: .Draw(.Arrow), color: 0, size: 1, fronts: [0, 1, 2, 4, 6, 8, 9, 10, 13], pressed: .None, out: .None, shelf, drag: .Nothing, from: core.Pt { x: 0.0, y: 0.0 }, last: core.Pt { x: 0.0, y: 0.0 }, crop: .None,
+        tool: .Draw(.Arrow), color: 0, size: 1, fronts: [0, 1, 2, 4, 6, 8, 9, 10, 13], pressed: .None, out: .None, shelf, drag: .Nothing, from: core.Pt { x: 0.0, y: 0.0 }, last: core.Pt { x: 0.0, y: 0.0 }, crop: .None, down: Spot2 { x: 0.0, y: 0.0 }, guide_x: .None, guide_y: .None,
         field: .None, field_at: core.Pt { x: 0.0, y: 0.0 }, stale: false, quiet, opened: std.perf.now_ns(),
     }
     let y: i64 = 0
@@ -291,6 +295,10 @@ priv fn lay_out(mut e: Editor) needs { Mac, std.Unsafe } {
             let (x, y) = e.glass.place(core.Pt { x: m.x.to_f32(), y: m.y.to_f32() })
             Mac.set_frame(e.frame, Rect { x, y: y + top, w: m.w.to_f64() * z, h: m.h.to_f64() * z })
         }
+        Mac.set_hidden(e.guides[0], e.guide_x is .None)
+        Mac.set_hidden(e.guides[1], e.guide_y is .None)
+        if e.guide_x is .Some(gx) { let (x, _y) = e.glass.place(core.Pt { x: gx, y: 0.0 }); Mac.set_frame(e.guides[0], Rect { x: x - 0.5, y: top, w: 1.0, h: e.h.to_f64() - top }) }
+        if e.guide_y is .Some(gy) { let (_x, y) = e.glass.place(core.Pt { x: 0.0, y: gy }); Mac.set_frame(e.guides[1], Rect { x: 0.0, y: y + top - 0.5, w: e.w.to_f64(), h: 1.0 }) }
         let spots: Vec<core.Pt> = if e.edit.chosen is .Some(i) { e.edit.now.marks[i].handles() } else { [] }
         for i in 0u64..4 {
             Mac.set_hidden(e.knobs[i], i >= spots.len())
@@ -367,8 +375,7 @@ priv fn begin_text(mut e: Editor, p: core.Pt) needs { Mac, std.Unsafe } {
     Mac.set_font(f, Mac.bold(Mac.font_class(), size))
     Mac.set_text_color(f, Mac.ns_color(Mac.color_class(), color(core.COLORS[e.color], 1.0)))
     Mac.set_target(f, e.hand)
-    Mac.set_action(f, Mac.sel(c"act:"))
-    Mac.set_tag(f, EDITOR_TEXT.to_i64())
+    Mac.set_action(f, Mac.sel(c"use:"))
     let high = size * 1.4 + 4.0
     // Views count from the bottom.
     Mac.set_frame(f, Rect { x: x - 2.0, y: e.h.to_f64() - core.BAR_H.to_f64() - y - high + size * 0.1, w: std.num.max<f64>(80.0, e.w.to_f64() - x), h: high })
@@ -377,8 +384,6 @@ priv fn begin_text(mut e: Editor, p: core.Pt) needs { Mac, std.Unsafe } {
     e.field = .Some(f)
     e.field_at = p
 }
-
-pub const EDITOR_TEXT: u64 = 90
 
 /// Changes the chosen mark, as one step for undo.
 priv fn restyle(mut e: Editor) -> Outcome needs { Mac, std.Unsafe } {
@@ -413,7 +418,7 @@ priv fn remove_chosen(mut e: Editor) -> Outcome needs { Mac, std.Unsafe } {
     finish_change(mut e)
 }
 
-priv fn step_back(mut e: Editor, back: bool) -> Outcome needs { Mac, std.Unsafe } {
+pub fn step_back(mut e: Editor, back: bool) -> Outcome needs { Mac, std.Unsafe } {
     let went = if back { e.edit.undo() } else { e.edit.redo() }
     if !went { return .Nothing }
     e.stale = true
@@ -454,12 +459,14 @@ priv fn press_bar(mut e: Editor, part: core.BarPart) -> Outcome needs { Mac, std
         .Backdrop => next_ground(mut e)
         .Undo => step_back(mut e, true)
         .Redo => step_back(mut e, false)
-        .Save => .Save
+        // Saved when the button comes up, dragged out when the mouse moves first.
+        .Save => { e.drag = .Leaving; .Nothing }
     }
 }
 
 pub fn mouse_down(mut e: Editor, x: f64, y: f64) -> Outcome needs { Mac, std.Unsafe } {
     let typed = end_text(mut e)
+    e.down = Spot2 { x, y }
     if e.out is .Some(_) {
         let t = on_shelf(e, x, y)
         put_back(mut e)
@@ -506,28 +513,92 @@ pub fn mouse_down(mut e: Editor, x: f64, y: f64) -> Outcome needs { Mac, std.Uns
     .Nothing
 }
 
+/// Moves `p` onto a line close by, and remembers the line for the guides.
+priv fn onto_lines(mut e: Editor, l: core.Lines, p: core.Pt) -> core.Pt {
+    let reach = (core.SNAP / e.glass.zoom).to_f32()
+    let (dx, gx) = core.pulled_to(l.xs, [p.x], reach)
+    let (dy, gy) = core.pulled_to(l.ys, [p.y], reach)
+    e.guide_x = gx
+    e.guide_y = gy
+    core.Pt { x: p.x + dx, y: p.y + dy }
+}
+
+/// The area between two points with its sides on edges in the picture itself.
+priv fn onto_edges(e: Editor, a: core.Pt, b: core.Pt) -> core.Area needs { Mac, std.Unsafe } {
+    let m = core.Mark.new(.Blur, a, 0, 1.0)
+    m.b = b
+    let c = m.covered(e.edit.shape.area())
+    let spot = Spot { x: c.x, y: c.y, w: c.w, h: c.h }
+    let _ = Mac.lock(e.base, 1, 0)
+    Mac.best_edges(Mac.base(e.base), surface_count(e.base), e.edit.shape.w, e.edit.shape.h, e.edit.shape.row, 12 * e.scale.to_i64(), mut spot)
+    let _ = Mac.unlock(e.base, 1, 0)
+    core.Area { x: spot.x, y: spot.y, w: spot.w, h: spot.h }
+}
+
+/// Shift keeps things straight, Option fits them to edges in the picture, Command lets them go anywhere.
 pub fn mouse_moved(mut e: Editor, x: f64, y: f64, flags: u64) needs { Mac, std.Unsafe } {
     let p = e.glass.pixel(x, y - core.BAR_H.to_f64())
     let shift = flags & SHIFT != 0
+    let fitted = flags & OPTION != 0
+    let snaps = flags & (COMMAND | SHIFT | OPTION) == 0
+    e.guide_x = .None
+    e.guide_y = .None
     match e.drag {
-        .Nothing => return
+        .Nothing | .Leaving => return
         .Drawing => {
             let i = e.edit.now.marks.len() - 1
             let m = e.edit.now.marks[i].clone()
-            if m.kind is .Step { m.a = p }
-            m.b = if shift { straightened(m.kind, m.a, p) } else { p }
             if m.kind is .Pen | .Marker {
+                m.b = if shift { straightened(m.kind, m.a, p) } else { p }
                 // A marker follows a line of text when Shift is held.
                 if shift { m.path.truncate(1); m.path.push(core.Pt { x: p.x, y: m.a.y }) } else { m.path.push(p) }
+            } else {
+                let to = p
+                if snaps {
+                    let l = e.edit.lines(.Some(i))
+                    // Lines also like to run level or upright.
+                    if m.kind is .Arrow | .Line { l.xs.push(e.from.x); l.ys.push(e.from.y) }
+                    to = onto_lines(mut e, l, p)
+                }
+                if m.kind is .Step { m.a = to }
+                m.b = if shift { straightened(m.kind, m.a, to) } else { to }
+                if m.kind is .Box | .Circle | .Blur | .Pixelate | .Erase | .Spotlight {
+                    m.a = e.from
+                    if fitted {
+                        let c = onto_edges(e, e.from, p)
+                        m.a = core.Pt { x: c.x.to_f32(), y: c.y.to_f32() }
+                        m.b = core.Pt { x: c.right().to_f32(), y: c.bottom().to_f32() }
+                    }
+                }
             }
             replace(mut e, i, move m)
         }
-        .Moving => if e.edit.chosen is .Some(i) { replace(mut e, i, e.edit.now.marks[i].shifted(p.x - e.last.x, p.y - e.last.y)) }
-        .Pulling { handle } => if e.edit.chosen is .Some(i) { replace(mut e, i, e.edit.now.marks[i].pulled(handle, p)) }
+        .Moving => if e.edit.chosen is .Some(i) {
+            // Counted from where the mark was when the button went down, so that it can leave a line again.
+            let n = e.edit.past.len()
+            let m = e.edit.past[n - 1].marks[i].shifted(p.x - e.from.x, p.y - e.from.y)
+            if snaps && !(m.kind is .Pen | .Marker) {
+                let l = e.edit.lines(.Some(i))
+                let reach = (core.SNAP / e.glass.zoom).to_f32()
+                // A step has one place, which then counts three times.
+                let end = if m.kind is .Step { m.a } else { m.b }
+                let (dx, gx) = core.pulled_to(l.xs, [m.a.x, (m.a.x + end.x) / 2.0, end.x], reach)
+                let (dy, gy) = core.pulled_to(l.ys, [m.a.y, (m.a.y + end.y) / 2.0, end.y], reach)
+                e.guide_x = gx
+                e.guide_y = gy
+                m = m.shifted(dx, dy)
+            }
+            replace(mut e, i, move m)
+        }
+        .Pulling { handle } => if e.edit.chosen is .Some(i) {
+            let to = p
+            if snaps { let l = e.edit.lines(.Some(i)); to = onto_lines(mut e, l, p) }
+            replace(mut e, i, e.edit.now.marks[i].pulled(handle, to))
+        }
         .Cropping => {
             let a = core.Point { x: e.from.x.floor().to_i64(), y: e.from.y.floor().to_i64() }.kept_in(e.edit.now.crop)
             let b = core.Point { x: p.x.floor().to_i64(), y: p.y.floor().to_i64() }.kept_in(e.edit.now.crop)
-            e.crop = .Some(core.dragged(a, b, shift, e.edit.now.crop))
+            e.crop = .Some(if fitted { onto_edges(e, e.from, p).within(e.edit.now.crop) } else { core.dragged(a, b, shift, e.edit.now.crop) })
         }
         .Panning => {
             e.glass = e.glass.panned((p.x - e.from.x).to_f64() * e.glass.zoom, (p.y - e.from.y).to_f64() * e.glass.zoom)
@@ -542,8 +613,11 @@ pub fn mouse_moved(mut e: Editor, x: f64, y: f64, flags: u64) needs { Mac, std.U
 pub fn mouse_up(mut e: Editor) -> Outcome needs { Mac, std.Unsafe } {
     let was = e.drag
     e.drag = .Nothing
+    e.guide_x = .None
+    e.guide_y = .None
     match was {
         .Nothing | .Panning => .Nothing
+        .Leaving => .Save
         .Cropping => {
             let .Some(c) = e.crop else { return .Nothing }
             e.crop = .None
@@ -635,7 +709,18 @@ pub fn editor_event(mut e: Editor, kind: u64, event: Obj) -> (Outcome, bool) nee
             if !inside { return (.Nothing, false) }
             (mouse_down(mut e, at.x, y), false)
         }
-        6 => { if e.drag == .Nothing { return (.Nothing, false) }; mouse_moved(mut e, at.x, y, Mac.flags_now(event)); (.Nothing, true) }
+        6 => {
+            if e.drag == .Nothing { return (.Nothing, false) }
+            if e.drag == .Leaving {
+                let dx = at.x - e.down.x
+                let dy = y - e.down.y
+                if dx * dx + dy * dy < 16.0 { return (.Nothing, true) }
+                e.drag = .Nothing
+                return (.DragOut, true)
+            }
+            mouse_moved(mut e, at.x, y, Mac.flags_now(event))
+            (.Nothing, true)
+        }
         2 => {
             e.pressed = .None
             // Pressed long, moved onto a relative and let go there.

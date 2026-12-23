@@ -1,8 +1,6 @@
 /// The settings window: Apple's own controls at the places `core.settings()` gives.
 namespace clottr
 
-pub const CONTROLS: u64 = 100
-
 pub struct Settings { window: Obj, controls: Vec<Obj>, recording: Option<u64> }
 
 priv fn on(b: bool) -> i64 { if b { 1 } else { 0 } }
@@ -22,7 +20,7 @@ pub fn open_settings(prefs: Prefs, hand: Obj, quiet: bool) -> Settings needs { M
     Mac.set_title(window, ns("clottr"))
     Mac.set_appearance(window, Mac.appearance(Mac.appearance_class(), ns("NSAppearanceNameDarkAqua")))
     let view = Mac.content_view(window)
-    let act = Mac.sel(c"act:")
+    let act = Mac.sel(c"use:")
     let controls: Vec<Obj> = []
     let i: u64 = 0
     for line in core.settings() {
@@ -60,7 +58,6 @@ pub fn open_settings(prefs: Prefs, hand: Obj, quiet: bool) -> Settings needs { M
             }
         }
         Mac.set_frame(c, place)
-        Mac.set_tag(c, (CONTROLS + i).to_i64())
         Mac.add_view(view, c)
         controls.push(c)
         i += 1
@@ -74,7 +71,7 @@ pub fn open_settings(prefs: Prefs, hand: Obj, quiet: bool) -> Settings needs { M
 pub fn read_name(s: Settings, mut prefs: Prefs) needs { Mac, std.Unsafe } {
     let name = text_of(Mac.string_value(s.controls[core.SET_NAME]))
     if name.trim().is_empty() || name == prefs.name { return }
-    keep("name", name)
+    keep(prefs.store, "name", name)
     prefs.name = name
 }
 
@@ -87,13 +84,13 @@ pub fn close_settings(move s: Settings) needs { Mac } {
 /// A control was used. Shortcuts are left to the app.
 pub fn change_setting(s: Settings, i: u64, mut prefs: Prefs) needs { Mac, std.Unsafe } {
     let c = s.controls[i]
-    if i == core.SET_COPY { prefs.copy = Mac.state(c) == 1; keep_switch("copy", prefs.copy) }
-    if i == core.SET_PREVIEW { prefs.preview = Mac.state(c) == 1; keep_switch("preview", prefs.preview) }
-    if i == core.SET_EDITOR { prefs.editor = Mac.state(c) == 1; keep_switch("editor", prefs.editor) }
-    if i == core.SET_SAVE { prefs.save = Mac.state(c) == 1; keep_switch("save", prefs.save) }
-    if i == core.SET_HALF { prefs.half = Mac.state(c) == 1; keep_switch("half", prefs.half) }
-    if i == core.SET_SHADOW { prefs.shadow = Mac.state(c) == 1; keep_switch("shadow", prefs.shadow) }
-    if i == core.SET_FORMAT { prefs.format = Mac.chosen(c); keep("format", "${prefs.format}") }
+    if i == core.SET_COPY { prefs.copy = Mac.state(c) == 1; keep_switch(prefs.store, "copy", prefs.copy) }
+    if i == core.SET_PREVIEW { prefs.preview = Mac.state(c) == 1; keep_switch(prefs.store, "preview", prefs.preview) }
+    if i == core.SET_EDITOR { prefs.editor = Mac.state(c) == 1; keep_switch(prefs.store, "editor", prefs.editor) }
+    if i == core.SET_SAVE { prefs.save = Mac.state(c) == 1; keep_switch(prefs.store, "save", prefs.save) }
+    if i == core.SET_HALF { prefs.half = Mac.state(c) == 1; keep_switch(prefs.store, "half", prefs.half) }
+    if i == core.SET_SHADOW { prefs.shadow = Mac.state(c) == 1; keep_switch(prefs.store, "shadow", prefs.shadow) }
+    if i == core.SET_FORMAT { prefs.format = Mac.chosen(c); keep(prefs.store, "format", "${prefs.format}") }
     if i == core.SET_NAME { read_name(s, mut prefs) }
     if i == core.SET_LOGIN {
         let service = Mac.own_service(Mac.service_class())
@@ -109,7 +106,7 @@ pub fn change_setting(s: Settings, i: u64, mut prefs: Prefs) needs { Mac, std.Un
         if Mac.run_modal(panel) == 1 {
             if Mac.url_of(panel) is .Some(u) {
                 prefs.folder = text_of(Mac.path(u))
-                keep("folder", prefs.folder)
+                keep(prefs.store, "folder", prefs.folder)
                 Mac.set_title(c, ns(folder_name(prefs.folder)))
             }
         }

@@ -44,11 +44,25 @@ pub fn letters(text: str, size: f64) -> core.Letters needs { Mac, std.Unsafe } {
     core.Letters { w, h, cover: move cover }
 }
 
+priv fn upright(source: Obj, most: u64) -> Option<Obj> needs { Mac, std.Unsafe } {
+    let how = Mac.autorelease(Mac.new(Mac.dictionary_class()))
+    let number = Mac.number_class()
+    Mac.put(how, Mac.yes_number(number, true), Mac.key_always().read())
+    Mac.put(how, Mac.yes_number(number, true), Mac.key_upright().read())
+    Mac.put(how, Mac.real_number(number, most.to_f64()), Mac.key_most().read())
+    Mac.small_picture(source, 0, how)
+}
+
 /// The pixels of a PNG or JPEG in shared memory, premultiplied, as `core` paints on them. The caller owns it.
 pub fn surface_of(png: Obj) -> Option<Obj> needs { Mac, std.Unsafe } {
+    if Mac.length(png) < 8 { return .None }
     let .Some(source) = Mac.picture_source(png, 0) else { return .None }
     defer Mac.release(source)
-    let .Some(image) = Mac.whole_picture(source, 0, 0) else { return .None }
+    let .Some(first) = Mac.whole_picture(source, 0, 0) else { return .None }
+    // Photographs may lie on their side and only say how they want to be turned. PNGs are taken as they are.
+    let turned = if std.ffi.Ptr.from_raw<u8>(Mac.bytes(png)).read() == 0x89 { Option<Obj>.None } else { upright(source, std.num.max<u64>(Mac.image_width(first), Mac.image_height(first))) }
+    let image = turned ?? first
+    if turned is .Some(_) { Mac.release(first) }
     defer Mac.release(image)
     let w = Mac.image_width(image)
     let h = Mac.image_height(image)

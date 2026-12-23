@@ -62,16 +62,19 @@ priv fn button_at(p: Preview, e: Obj) -> Option<i64> needs { Mac } {
     .None
 }
 
-/// Starts dragging the file at `path`, with the small picture under the pointer.
-priv fn drag_out(p: Preview, e: Obj, path: str, hand: Obj) needs { Mac } {
+/// Starts dragging the file at `path` out of `view`, with `small` under the pointer at `place`, which
+/// counts from the lower left corner.
+pub fn drag_file(view: Obj, e: Obj, path: str, small: Obj, place: Rect, hand: Obj) needs { Mac } {
     let item = Mac.autorelease(Mac.init_drag(Mac.alloc(Mac.drag_class()), Mac.file_url(Mac.url_class(), ns(path))))
-    let a = p.place.picture
-    let image = Mac.autorelease(Mac.init_cg_image(Mac.alloc(Mac.image_class()), p.small, Spot2 { x: a.w.to_f64(), y: a.h.to_f64() }))
-    Mac.set_drag_frame(item, Rect { x: a.x.to_f64(), y: (p.place.panel.h - a.bottom()).to_f64(), w: a.w.to_f64(), h: a.h.to_f64() }, image)
+    let image = Mac.autorelease(Mac.init_cg_image(Mac.alloc(Mac.image_class()), small, Spot2 { x: place.w, y: place.h }))
+    Mac.set_drag_frame(item, place, image)
     let items = Mac.autorelease(Mac.new(Mac.array_class()))
     Mac.add(items, item)
-    let _ = Mac.begin_drag(p.view, items, e, hand)
+    let _ = Mac.begin_drag(view, items, e, hand)
 }
+
+/// Where files go that other apps read after a drop. macOS clears it now and then.
+pub fn drop_folder() -> str needs { Mac, std.Unsafe } { "${text_of(Mac.temp_folder())}clottr" }
 
 /// One event over the preview.
 pub fn preview_event(mut p: Preview, e: Obj, prefs: Prefs, hand: Obj) -> Wish needs { Mac, std.Unsafe } {
@@ -87,10 +90,12 @@ pub fn preview_event(mut p: Preview, e: Obj, prefs: Prefs, hand: Obj) -> Wish ne
             p.dragged = true
             // Other apps read the file after the drop, so it is one that stays.
             if p.path.is_empty() {
-                let folder = "${text_of(Mac.temp_folder())}clottr"
-                if save_picture(p.png, prefs, folder) is .Some(path) { p.path = path }
+                if save_picture(p.png, prefs, drop_folder()) is .Some(path) { p.path = path }
             }
-            if !p.path.is_empty() { drag_out(p, e, p.path, hand) }
+            if !p.path.is_empty() {
+                let r = as_rect(p.place.picture)
+                drag_file(p.view, e, p.path, p.small, Rect { y: p.place.panel.h.to_f64() - r.y - r.h, ..r }, hand)
+            }
         }
         2 => {
             let on = button_at(p, e)

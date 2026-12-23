@@ -8,6 +8,8 @@ pub const DO_AGAIN: u64 = 3
 const DO_LATER: u64 = 4
 const DO_SETTINGS: u64 = 5
 const DO_QUIT: u64 = 6
+const DO_OPEN: u64 = 7
+const DO_PASTE: u64 = 8
 
 pub struct Screen { id: u32, ready: Option<Ready>, overlay: Overlay, frame: Rect, free: Rect, scale: f64, shape: core.Shape, shot: Option<Picture> }
 
@@ -45,13 +47,16 @@ const NO_PICK: Pick = Pick {
 pub fn start(quiet: bool, board: Obj) -> App needs { Mac, std.Unsafe, objc.BlockRuntime } {
     let app = Mac.app(Mac.app_class())
     let _ = Mac.set_policy(app, 1)
-    Mac.finish_launching(app)
     let mail = new_mail()
     let hand = make_hand(mail)
+    // Before the end of launching, or files that Finder starts clottr with get lost.
+    Mac.set_delegate(app, hand)
+    Mac.finish_launching(app)
+    let store = if quiet { quiet_store() } else { Mac.defaults(Mac.defaults_class()) }
     let _ = listen(mail)
     let a = App {
         app, hand, mail, board, panel_class: make_panel_class(), item: Obj { raw: 0 },
-        prefs: load_prefs(), hotkeys: [], screens: [], picking: false, pick: NO_PICK, found: [],
+        prefs: load_prefs(store), hotkeys: [], screens: [], picking: false, pick: NO_PICK, found: [],
         wanted: 0, asked: 0, last: .None, previews: [], settings: [], editors: [], timer: 0, tidy_at: 0, quiet, jobs: 0, finished: .None,
     }
     Mac.observe(Mac.center(Mac.center_class()), hand, Mac.sel(c"screens:"), ns("NSApplicationDidChangeScreenParametersNotification"), 0)
@@ -73,6 +78,13 @@ pub fn start(quiet: bool, board: Obj) -> App needs { Mac, std.Unsafe, objc.Block
     a
 }
 
+/// Settings that begin empty each time and touch nobody's own.
+priv fn quiet_store() -> Obj needs { Mac } {
+    let own = Mac.defaults(Mac.defaults_class())
+    Mac.empty_store(own, ns("dev.clottr.test"))
+    Mac.init_store(Mac.alloc(Mac.defaults_class()), ns("dev.clottr.test")) ?? own
+}
+
 /// Registers the shortcuts and writes them into the menu.
 pub fn take_keys(mut a: App) needs { Mac } {
     drop_keys(mut a)
@@ -82,7 +94,7 @@ pub fn take_keys(mut a: App) needs { Mac } {
     }
     if a.quiet { return }
     let menu = Mac.new(Mac.menu_class())
-    for (name, tag) in [("Area", DO_AREA), ("Window", DO_WINDOW), ("Screen", DO_SCREEN), ("Same Area", DO_AGAIN), ("Screen in 3 Seconds", DO_LATER), ("", 0), ("Settings…", DO_SETTINGS), ("", 0), ("Quit clottr", DO_QUIT)] {
+    for (name, tag) in [("Area", DO_AREA), ("Window", DO_WINDOW), ("Screen", DO_SCREEN), ("Same Area", DO_AGAIN), ("Screen in 3 Seconds", DO_LATER), ("", 0), ("Open…", DO_OPEN), ("Open from Clipboard", DO_PASTE), ("", 0), ("Settings…", DO_SETTINGS), ("", 0), ("Quit clottr", DO_QUIT)] {
         if name.is_empty() { Mac.add_item(menu, Mac.separator(Mac.item_class())); continue }
         let one = Mac.init_item(Mac.alloc(Mac.item_class()), ns(name), Mac.sel(c"act:"), ns(""))
         Mac.set_target(one, a.hand)
@@ -140,8 +152,8 @@ priv fn allowed(mut a: App) -> bool needs { Mac, std.Unsafe, objc.BlockRuntime }
         return true
     }
     if !a.quiet {
-        if Mac.saved_text(Mac.defaults(Mac.defaults_class()), ns("asked")) is .None {
-            keep("asked", "1")
+        if Mac.saved_text(a.prefs.store, ns("asked")) is .None {
+            keep(a.prefs.store, "asked", "1")
             let _ = Mac.ask_capture()
         } else {
             let _ = Mac.open_url(Mac.workspace(Mac.workspace_class()), Mac.url(Mac.url_class(), ns("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")))
@@ -376,6 +388,23 @@ priv fn copy_edited(mut a: App, i: u64) needs { Mac, std.Unsafe } {
 
 priv fn png_scale(e: Editor) -> u64 { let s = e.scale.to_u64(); if e.edit.now.half && s > 1 { s / 2 } else { s } }
 
+/// Drags the picture as it is now out of the editor, as a file.
+priv fn editor_out(mut a: App, i: u64, e: Obj) needs { Mac, std.Unsafe } {
+    let .Some(f) = picture_now(mut a.editors[i]) else { return }
+    let png = Obj { raw: png_of_sheet(f, a.editors[i].edit.needs_alpha(), png_scale(a.editors[i])) }
+    drop_sheet(f)
+    if png.raw == 0 { return }
+    defer Mac.release(png)
+    let .Some(path) = save_picture(png, a.prefs, drop_folder()) else { return }
+    if shrunk(png, 240) is .Some(small) {
+        let w = Mac.image_width(small).to_f64() / 2.0
+        let h = Mac.image_height(small).to_f64() / 2.0
+        let at = Mac.event_place(e)
+        drag_file(a.editors[i].view, e, path, small, Rect { x: at.x - w / 2.0, y: at.y - h / 2.0, w, h }, a.hand)
+        Mac.release(small)
+    }
+}
+
 /// Closing asks nothing. Half-typed text counts, and the clipboard gets what it still lacks.
 pub fn drop_editor(mut a: App, i: u64) -> (i64, i64) needs { Mac, std.Unsafe } {
     let _ = end_text(mut a.editors[i])
@@ -388,7 +417,7 @@ pub fn drop_editor(mut a: App, i: u64) -> (i64, i64) needs { Mac, std.Unsafe } {
 
 pub fn after_edit(mut a: App, i: u64, what: Outcome) needs { Mac, std.Unsafe } {
     match what {
-        .Nothing => {}
+        .Nothing | .DragOut => {}
         .Changed => copy_edited(mut a, i)
         .Close => { let _ = drop_editor(mut a, i) }
         .Save | .SaveAs => {
@@ -414,22 +443,22 @@ pub fn drop_settings(mut a: App) needs { Mac, std.Unsafe } {
     }
 }
 
+/// Opens a picture from outside, or beeps if it isn't one.
+priv fn open_data(mut a: App, data: Option<Obj>) needs { Mac, std.Unsafe } {
+    let before = a.editors.len()
+    if data is .Some(d) { edit(mut a, d) }
+    if a.editors.len() == before && !a.quiet { Mac.beep() }
+}
+
+priv fn ask_for_file(mut a: App) needs { Mac, std.Unsafe } {
+    Mac.activate(a.app, true)
+    let panel = Mac.open_panel(Mac.open_class())
+    if Mac.run_modal(panel) != 1 { return }
+    if Mac.url_of(panel) is .Some(u) { open_data(mut a, Mac.data_file(Mac.data_class(), Mac.path(u))) }
+}
+
+/// A choice from the menu, or a shortcut.
 pub fn act_on(mut a: App, what: u64) needs { Mac, std.Unsafe, objc.BlockRuntime } {
-    if what == EDITOR_TEXT {
-        for i in 0..a.editors.len() { if a.editors[i].field is .Some(_) { let o = end_text(mut a.editors[i]); after_edit(mut a, i, o); break } }
-        return
-    }
-    if what >= CONTROLS {
-        let i = what - CONTROLS
-        if a.settings.len() == 0 { return }
-        if i <= core.SET_AGAIN {
-            // The old shortcuts rest while a new one is typed, or they would start a capture.
-            drop_keys(mut a)
-            a.settings[0].recording = .Some(i)
-            Mac.set_title(a.settings[0].controls[i], ns("…"))
-        } else { change_setting(a.settings[0], i, mut a.prefs) }
-        return
-    }
     match what {
         0 => begin_pick(mut a, false)
         1 => begin_pick(mut a, true)
@@ -438,9 +467,34 @@ pub fn act_on(mut a: App, what: u64) needs { Mac, std.Unsafe, objc.BlockRuntime 
         4 => { a.timer = std.perf.now_ns() + 3_000_000_000 }
         5 => {
             if a.settings.len() == 0 { a.settings.push(open_settings(a.prefs, a.hand, a.quiet)) } else { Mac.show_key(a.settings[0].window, 0) }
-            Mac.activate(a.app, true)
+            if !a.quiet { Mac.activate(a.app, true) }
         }
-        _ => Mac.quit(a.app, 0)
+        6 => Mac.quit(a.app, 0)
+        7 => ask_for_file(mut a)
+        8 => {
+            let got: Option<Obj> = .None
+            for kind in ["public.png", "public.jpeg", "public.tiff"] { if got is .None { got = Mac.data_for(a.board, ns(kind)) } }
+            open_data(mut a, got)
+        }
+        _ => {}
+    }
+}
+
+/// A control in the settings or the editor's text field was used. One that is gone by now means nothing.
+pub fn used(mut a: App, control: u64) needs { Mac, std.Unsafe } {
+    for i in 0..a.editors.len() {
+        if a.editors[i].field is .Some(f) { if f.raw == control { let o = end_text(mut a.editors[i]); after_edit(mut a, i, o); return } }
+    }
+    if a.settings.len() == 0 { return }
+    for i in 0..a.settings[0].controls.len() {
+        if a.settings[0].controls[i].raw != control { continue }
+        if i <= core.SET_AGAIN {
+            // The old shortcuts rest while a new one is typed, or they would start a capture.
+            drop_keys(mut a)
+            a.settings[0].recording = .Some(i)
+            Mac.set_title(a.settings[0].controls[i], ns("…"))
+        } else { change_setting(a.settings[0], i, mut a.prefs) }
+        return
     }
 }
 
@@ -455,7 +509,7 @@ priv fn record(mut a: App, i: u64, e: Obj) needs { Mac, std.Unsafe } {
         if mods & (COMMAND | CONTROL | OPTION) == 0 || label.is_empty() || label.contains(" ") { return }
         a.prefs.keys[i] = Keys { set: true, code: code.to_u32(), mods, label }
     }
-    keep_keys(i, a.prefs.keys[i])
+    keep_keys(a.prefs.store, i, a.prefs.keys[i])
     a.settings[0].recording = .None
     Mac.set_title(a.settings[0].controls[i], ns(a.prefs.keys[i].text()))
     take_keys(mut a)
@@ -563,7 +617,13 @@ pub fn read_notes(mut a: App) needs { Mac, std.Unsafe, objc.BlockRuntime } {
                 Mac.free(n.value)
                 shot_came(mut a, shot)
             }
-            _ => job_done(mut a, n.value)
+            5 => job_done(mut a, n.value)
+            6 => used(mut a, n.value)
+            _ => {
+                let path = Obj { raw: n.value }
+                open_data(mut a, Mac.data_file(Mac.data_class(), path))
+                Mac.release(path)
+            }
         }
     }
 }
@@ -620,7 +680,7 @@ pub fn turn(mut a: App, until: u64) needs { Mac, std.Unsafe, objc.BlockRuntime }
             let (what, used) = editor_event(mut a.editors[i], kind, e)
             // macOS still brings the window to the front, moves and resizes it.
             if !used { Mac.dispatch(a.app, e) }
-            if i < a.editors.len() { after_edit(mut a, i, what) }
+            if what is .DragOut { editor_out(mut a, i, e) } else { after_edit(mut a, i, what) }
         } else if kind == 10 && a.settings.len() > 0 && from == a.settings[0].window.raw && field_key(e) {
         } else { Mac.dispatch(a.app, e) }
     }

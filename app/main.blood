@@ -1,19 +1,14 @@
 namespace clottr
 
-pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } {
+/// With `--wait`, clottr doesn't ask for the permission. tools/run.sh measures it like that.
+pub fn main() needs { std.sys.Env } {
     let args = std.os.args()
-    let mode = if args.len() > 0 { args[0].clone() } else { "" }
-    provide { std.Unsafe } { provide { Mac, objc.BlockSys, objc.DarwinBlockRuntime, objc.TryRuntime, objc.Runtime } {
+    let waits = args.len() > 0 && args[0] == "--wait"
+    provide { std.Unsafe } { provide { Mac, objc.BlockSys, objc.DarwinBlockRuntime } {
         let pool = Mac.pool_push()
-        if mode.is_empty() || mode.starts_with("-psn") || mode.starts_with("-NS") {
-            let a = start(false, Mac.general_board(Mac.board_class()))
-            let _ = allowed(mut a)
-            Mac.pool_pop(pool)
-            while true { turn(mut a, 0) }
-        }
-        let failed = check(mode)
+        let a = start(false, Mac.general_board(Mac.board_class()))
+        if !waits { let _ = allowed(mut a) }
         Mac.pool_pop(pool)
-        std.sys.Stdio.eprintln("RESULT: ${if failed == 0 { "all good" } else { "$failed failed" }}")
-        if failed == 0 { 0u8 } else { 1u8 }
+        while true { turn(mut a, 0) }
     } }
 }

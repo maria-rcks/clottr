@@ -1,20 +1,20 @@
 #!/bin/bash
-# Runs clottr.app the way Finder would, in the background, and prints what it says:
-#   ./run.sh --test         everything with nothing shown but a menu bar icon, about 25 seconds
-#   ./run.sh --show         the windows for about two seconds, photographed to /tmp/clottr-*.png
+# Runs clottr's test program the way Finder would, in the background, and prints what it says:
+#   ./run.sh --test         everything with nothing shown but a menu bar icon, about 30 seconds
+#   ./run.sh --show         the windows for about three seconds, photographed to /tmp/clottr-*.png
 #   ./run.sh --permission   may it record the screen?
 #   ./run.sh --ask          asks macOS for that, once
 cd "$(dirname "$0")"
-logs=$(mktemp -d); trap 'rm -rf "$logs"' EXIT
-start() { open -g -n -W --stdout "$logs/$1" --stderr "$logs/$1" clottr.app --args "--$1"; }
+logs=$(mktemp -d); own=
+trap '[ -z "$own" ] || kill "$own" 2>/dev/null; rm -rf "$logs"' EXIT
+start() { open -g -n -W --stdout "$logs/$1" --stderr "$logs/$1" clottr-test.app --args "--$1"; }
 
-# Waits for a line in a log that names a process, and prints its number.
-process() { for _ in $(seq 1 300); do p=$(sed -n "s/.*$2 as process \([0-9]*\).*/\1/p" "$logs/$1" 2>/dev/null); [ -n "$p" ] && { echo "$p"; return; }; sleep 0.1; done; return 1; }
+# Waits for the line "NAME as process N" of the test, and prints N.
+process() { for _ in $(seq 1 600); do p=$(sed -n "s/.*$1 as process \([0-9]*\).*/\1/p" "$logs/test" 2>/dev/null); [ -n "$p" ] && { echo "$p"; return; }; grep -q "^RESULT" "$logs/test" && return 1; sleep 0.1; done; return 1; }
 
-# A second clottr that only waits, measured from outside: 3 seconds to settle, then 10 that must cost nothing.
+# The real clottr, which only waits, measured from outside: 3 seconds to settle, then 10 that must cost nothing.
 idle() {
-  pid=$(process idle idle) || { echo "FAIL  the waiting clottr didn't start"; cat "$logs/idle"; return 1; }
-  sleep 3
+  pid=$1; sleep 3
   a=$(ps -o time= -p "$pid" | tr -d ' '); sleep 10; b=$(ps -o time= -p "$pid" | tr -d ' ')
   if [ -n "$a" ] && [ "$a" = "$b" ]; then echo "ok    10 s of waiting cost no processor time ($a before and after)"
   else echo "FAIL  10 s of waiting cost processor time: $a, then $b"; bad=1; fi
@@ -23,23 +23,24 @@ idle() {
 }
 
 if [ "${1:-}" = --test ]; then
-  touch "$logs/test" "$logs/idle"
+  touch "$logs/test"
   rm -rf /tmp/clottr-check; mkdir /tmp/clottr-check
-  start idle &
-  idle > "$logs/idle-says" & measured=$!
+  # A clottr that already runs is left alone.
+  before=" $(pgrep -x clottr | tr '\n' ' ') "
+  open -g -n clottr.app --args --wait
+  for _ in $(seq 1 50); do for p in $(pgrep -x clottr); do case "$before" in *" $p "*) ;; *) own=$p;; esac; done; [ -n "$own" ] && break; sleep 0.1; done
+  [ -n "$own" ] || { echo "FAIL  clottr didn't start"; exit 1; }
+  idle "$own" > "$logs/idle-says" & measured=$!
   start test & tested=$!
-  if pid=$(process test still); then
-    footprint -p "$pid" > "$logs/kinds" 2>&1
-    heap -s "$pid" 2>/dev/null | grep -A 30 "COUNT" | head -28 > "$logs/heap"
-  fi
+  if pid=$(process "before the settings"); then heap -s "$pid" > "$logs/heap-before" 2>/dev/null; fi
+  if pid=$(process "after the settings"); then heap -s "$pid" > "$logs/heap-after" 2>/dev/null; footprint -p "$pid" > "$logs/kinds" 2>&1; fi
   wait $tested; wait $measured; idle_ok=$?
   cat "$logs/test"
   # The same pictures again, read with zlib as most other apps do.
   python3 check-png.py /tmp/clottr-check; zlib_ok=$?; rm -rf /tmp/clottr-check
-  echo "What the memory left at the end is, by kind:"; head -40 "$logs/kinds" 2>/dev/null
-  echo "The 25 largest kinds on the heap:"; cat "$logs/heap" 2>/dev/null
+  echo "What opening the settings once leaves behind:"; python3 heap-diff.py "$logs/heap-before" "$logs/heap-after"
+  echo "All memory after that, by kind:"; head -40 "$logs/kinds" 2>/dev/null
   echo "Waiting, seen from outside:"; cat "$logs/idle-says"
-  wait
   [ $idle_ok = 0 ] && [ $zlib_ok = 0 ] && grep -q "^RESULT: all good" "$logs/test" && echo "ALL GOOD" || { echo "FAILED"; exit 1; }
 else
   start "${1#--}"

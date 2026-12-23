@@ -1,0 +1,9 @@
+/// The test program. It shares every line with clottr but isn't part of the app: tools/build-mac.sh
+/// builds it with this `main`.
+namespace clottr.trial
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } {
+    let args = std.os.args()
+    let mode = if args.len() > 0 { args[0].clone() } else { "" }
+    provide { std.Unsafe } { provide { clottr.Mac, objc.BlockSys, objc.DarwinBlockRuntime, objc.TryRuntime, objc.Runtime } { clottr.run_check(mode) } }
+}

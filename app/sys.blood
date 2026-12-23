@@ -120,8 +120,8 @@ pub shareable extern service Mac {
     @objc_class("CATransaction") fn transaction_class() -> Obj
     @objc("alloc") fn alloc(cls: Obj) -> Obj // +NSObject
     @objc("new") fn new(cls: Obj) -> Obj // +NSObject
-    @objc("count") fn count(list: Obj) -> u64 // -NSMutableArray
-    @objc("objectAtIndex:") fn at(list: Obj, i: u64) -> Obj // -NSMutableArray
+    @objc("count") fn count(list: Obj) -> u64 // -NSArray
+    @objc("objectAtIndex:") fn at(list: Obj, i: u64) -> Obj // -NSArray
     @objc("addObject:") fn add(list: Obj, o: Obj) // -NSMutableArray
     @objc("UTF8String") fn utf8(s: Obj) -> std.ffi.Ptr<u8> // -NSString
     @objc("localizedDescription") fn describe(e: Obj) -> Obj // -NSError
@@ -169,6 +169,8 @@ pub shareable extern service Mac {
     fn set_field(o: Obj, name: std.ffi.CStr, value: u64) -> u64 = "object_setInstanceVariable"
     @objc_class("NSObject") fn object_class() -> Obj
     @c_symbol("clottr_act") fn on_act() -> std.ffi.CFn<fn(Obj, Obj, Obj) -> ()>
+    @c_symbol("clottr_use") fn on_use() -> std.ffi.CFn<fn(Obj, Obj, Obj) -> ()>
+    @c_symbol("clottr_open") fn on_open() -> std.ffi.CFn<fn(Obj, Obj, Obj, Obj) -> ()>
     @c_symbol("clottr_screens") fn on_screens() -> std.ffi.CFn<fn(Obj, Obj, Obj) -> ()>
     @c_symbol("clottr_provide") fn on_provide() -> std.ffi.CFn<fn(Obj, Obj, Obj, Obj) -> ()>
     @c_symbol("clottr_yes") fn on_yes() -> std.ffi.CFn<fn(Obj, Obj) -> bool>
@@ -391,6 +393,7 @@ pub shareable extern service Mac {
     @objc("indexOfSelectedItem") fn chosen(c: Obj) -> i64 // -NSPopUpButton
     @objc("setState:") fn set_state(o: Obj, s: i64) // -NSButton
     @objc("state") fn state(o: Obj) -> i64 // -NSButton
+    @objc("performClick:") fn click(c: Obj, sender: u64) // -NSButton
     @objc("stringValue") fn string_value(o: Obj) -> Obj // -NSTextField
     @objc("setBordered:") fn set_bordered(o: Obj, on: bool) // -NSButton
     @objc_class("NSOpenPanel") fn open_class() -> Obj
@@ -435,6 +438,11 @@ pub shareable extern service Mac {
     fn folders(which: u64, domain: u64, full: bool) -> Obj = "NSSearchPathForDirectoriesInDomains"
     @objc_class("NSUserDefaults") fn defaults_class() -> Obj
     @objc("standardUserDefaults") fn defaults(cls: Obj) -> Obj // +NSUserDefaults
+    @objc("initWithSuiteName:") fn init_store(d: Obj, name: Obj) -> Option<Obj> // -NSUserDefaults
+    @objc("removePersistentDomainForName:") fn empty_store(d: Obj, name: Obj) // -NSUserDefaults
+    @objc("setDelegate:") fn set_delegate(app: Obj, d: Obj) // -NSApplication
+    fn beep() = "NSBeep"
+    @c_symbol("kCGImageSourceCreateThumbnailWithTransform") fn key_upright() -> std.ffi.Ptr<Obj>
     @objc("stringForKey:") fn saved_text(d: Obj, key: Obj) -> Option<Obj> // -NSUserDefaults
     @objc("setObject:forKey:") fn save_text(d: Obj, value: Obj, key: Obj) // -NSUserDefaults
     @objc("initWithBytes:length:encoding:") fn init_string(s: Obj, @ptr text: [u8], size: u64, encoding: u64) -> Obj // -NSString

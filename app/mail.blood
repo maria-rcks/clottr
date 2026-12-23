@@ -10,6 +10,10 @@ pub const ACT: u64 = 2
 pub const SCREENS: u64 = 3
 pub const SHOT: u64 = 4
 pub const PACKED: u64 = 5
+/// A control was used. The value is the control itself: AppKit may change its tag.
+pub const USED: u64 = 6
+/// A file to open. The value is its path, to be released.
+pub const OPENED: u64 = 7
 const NOTES: u64 = 64
 
 pub fn new_mail() -> u64 needs { Mac } { Mac.calloc(2 + 2 * NOTES, 8) }
@@ -38,6 +42,20 @@ priv fn field(o: Obj, name: std.ffi.CStr) -> u64 needs { Mac } {
     v
 }
 
+@c_fn("clottr_use")
+pub fn use_it(this: Obj, _cmd: Obj, sender: Obj) {
+    provide { std.Unsafe, Mac } { push(field(this, c"mail"), USED, sender.raw) }
+}
+
+/// Finder hands over files.
+@c_fn("clottr_open")
+pub fn open_files(this: Obj, _cmd: Obj, _app: Obj, urls: Obj) {
+    provide { std.Unsafe, Mac } {
+        for i in 0..Mac.count(urls) { push(field(this, c"mail"), OPENED, Mac.retain(Mac.path(Mac.at(urls, i))).raw) }
+    }
+}
+
+/// A choice from the menu. Its items keep their tags.
 @c_fn("clottr_act")
 pub fn act(this: Obj, _cmd: Obj, sender: Obj) {
     provide { std.Unsafe, Mac } { push(field(this, c"mail"), ACT, Mac.tag(sender).to_u64()) }
@@ -77,6 +95,8 @@ pub fn make_hand(mail: u64) -> Obj needs { Mac } {
     let _ = Mac.class_field(cls, c"mail", 8, 3, c"Q")
     let _ = Mac.class_field(cls, c"job", 8, 3, c"Q")
     let _ = Mac.class_method(cls, Mac.sel(c"act:"), Mac.on_act().raw(), c"v@:@")
+    let _ = Mac.class_method(cls, Mac.sel(c"use:"), Mac.on_use().raw(), c"v@:@")
+    let _ = Mac.class_method(cls, Mac.sel(c"application:openURLs:"), Mac.on_open().raw(), c"v@:@@")
     let _ = Mac.class_method(cls, Mac.sel(c"screens:"), Mac.on_screens().raw(), c"v@:@")
     let _ = Mac.class_method(cls, Mac.sel(c"pasteboard:provideDataForType:"), Mac.on_provide().raw(), c"v@:@@")
     let _ = Mac.class_method(cls, Mac.sel(c"draggingSession:sourceOperationMaskForDraggingContext:"), Mac.on_drag_kind().raw(), c"Q@:@q")

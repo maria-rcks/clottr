@@ -1,7 +1,9 @@
-/// What `clottr --test` and its siblings do. The limits here are promises: breaking one fails the test.
+/// What the test program does. The limits here are promises: breaking one fails the test.
 namespace clottr
 
 const MOST_MEMORY: u64 = 25_000_000
+/// Once the settings were open, macOS keeps what it loaded for their controls.
+const MOST_AFTER_SETTINGS: u64 = 28_000_000
 
 priv fn say(ok: bool, text: str) -> u64 needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln("${if ok { "ok  " } else { "FAIL" }}  $text")
@@ -63,7 +65,7 @@ priv fn pasted(a: App, w: u64, h: u64) -> bool needs { Mac, std.Unsafe } {
 }
 
 /// The parts of `--test`. Each runs under a guard of its own, so one exception doesn't end the test.
-const STEPS: [str; 9] = ["start", "shortcut", "waiting", "clipboard", "a newer copy", "windows", "editor", "screen", "memory afterwards"]
+const STEPS: [str; 10] = ["start", "shortcut", "waiting", "clipboard", "a newer copy", "preview", "editor", "screen", "memory afterwards", "settings"]
 
 @repr(C) @derive(Copy)
 pub struct Step { which: u64, app: u64, board: Obj, failed: u64 }
@@ -150,7 +152,7 @@ priv fn check_newer(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, o
     say(Mac.data_for(a.board, ns("public.png")) is .None, "something copied meanwhile is left alone")
 }
 
-/// Overlay, preview and settings with everything in them, still hidden.
+/// Overlay and preview with everything in them, still hidden.
 priv fn check_windows(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, objc.BlockRuntime } {
     let whole = whole_of(a)
     let .Some(p) = made_up(whole.w.to_u64(), whole.h.to_u64()) else { return say(false, "picture in shared memory") }
@@ -173,12 +175,6 @@ priv fn check_windows(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe,
     rest(mut a, 800_000_000)
     let with_preview = memory_now()
     tell("a preview leaves ${mb(if with_preview > before { with_preview - before } else { 0 })} MB behind")
-    a.settings.push(open_settings(a.prefs, a.hand, true))
-    failed += say(a.settings[0].controls.len() == core.SET_LOGIN + 1 && !Mac.is_visible(a.settings[0].window), "settings built and hidden")
-    drop_settings(mut a)
-    rest(mut a, 800_000_000)
-    let with_settings = memory_now()
-    tell("the settings leave ${mb(if with_settings > with_preview { with_settings - with_preview } else { 0 })} MB behind")
     a.prefs.preview = false
     failed
 }
@@ -208,6 +204,8 @@ priv fn hex(c: u32) -> str {
 
 /// Compares the clipboard with the editor's picture of this moment.
 priv fn pasted_wrong(mut a: App) -> Option<str> needs { Mac, std.Unsafe } {
+    let pool = Mac.pool_push()
+    defer Mac.pool_pop(pool)
     let .Some(png) = Mac.data_for(a.board, ns("public.png")) else { return .Some("nothing to paste") }
     let .Some(want) = picture_now(mut a.editors[0]) else { return .Some("no memory for the picture") }
     defer drop_sheet(want)
@@ -227,6 +225,9 @@ priv fn leave_for_zlib(mut a: App, n: u64) needs { Mac } {
 }
 
 priv fn drag_mouse(mut a: App, x: f64, y: f64, w: f64, h: f64, mut frames: Vec<u64>) -> bool needs { Mac, std.Unsafe } {
+    // Every question to AppKit can add a hold on its objects until the pool is emptied.
+    let pool = Mac.pool_push()
+    defer Mac.pool_pop(pool)
     let first = mouse_down(mut a.editors[0], x, y)
     after_edit(mut a, 0, first)
     for i in 1u64..=11 {
@@ -240,6 +241,50 @@ priv fn drag_mouse(mut a: App, x: f64, y: f64, w: f64, h: f64, mut frames: Vec<u
     changed
 }
 
+/// Opens the editor with a made-up screen and tells how long that took.
+priv fn open_made_up(mut a: App, whole: core.Area) -> u64 needs { Mac, std.Unsafe } {
+    let pool = Mac.pool_push()
+    defer Mac.pool_pop(pool)
+    let .Some(p) = made_up(whole.w.to_u64(), whole.h.to_u64()) else { return 0 }
+    let png = Obj { raw: pack(p.surface, Spot { x: 0, y: 0, w: whole.w, h: whole.h }, false, 0, 2) }
+    drop_picture(p)
+    let from = std.perf.now_ns()
+    edit(mut a, png)
+    Mac.flush(Mac.transaction_class())
+    let took = std.perf.now_ns() - from
+    Mac.release(png)
+    took
+}
+
+priv fn close_first(mut a: App) -> (i64, i64) needs { Mac, std.Unsafe } {
+    let pool = Mac.pool_push()
+    defer Mac.pool_pop(pool)
+    drop_editor(mut a, 0)
+}
+
+/// Draws a corner two points beside the middle of an empty picture. It has to snap, and with Command it must not.
+priv fn check_snapping(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, objc.BlockRuntime } {
+    let failed: u64 = 0
+    let c = a.editors[0].edit.now.crop
+    let middle = core.Pt { x: c.w.to_f32() / 2.0, y: c.h.to_f32() / 2.0 }
+    let (x, y) = a.editors[0].glass.place(middle)
+    y += core.BAR_H.to_f64()
+    a.editors[0].tool = .Draw(.Box)
+    for (flags, snaps) in [(0u64, true), (COMMAND, false)] {
+        let pool = Mac.pool_push()
+        defer Mac.pool_pop(pool)
+        let _ = mouse_down(mut a.editors[0], x - 90.0, y - 60.0)
+        mouse_moved(mut a.editors[0], x + 2.0, y + 2.0, flags)
+        let on = a.editors[0].edit.now.marks[0].b == middle
+        failed += say(on == snaps, if snaps { "a corner snaps to the middle of the picture" } else { "and goes free with Command" })
+        let _ = mouse_up(mut a.editors[0])
+        let back = step_back(mut a.editors[0], true)
+        after_edit(mut a, 0, back)
+        let _ = await_job(mut a)
+    }
+    failed + say(a.editors[0].edit.now.marks.len() == 0, "both undone")
+}
+
 /// Draws with the mouse as someone would, and compares every pixel of what comes out.
 priv fn check_editor(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, objc.BlockRuntime } {
     let whole = whole_of(a)
@@ -247,17 +292,11 @@ priv fn check_editor(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, 
     a.prefs.preview = false
     rest(mut a, 100_000_000)
     let before = memory_now()
-    let .Some(p) = made_up(whole.w.to_u64(), whole.h.to_u64()) else { return say(false, "picture in shared memory") }
-    let png = Obj { raw: pack(p.surface, Spot { x: 0, y: 0, w: whole.w, h: whole.h }, false, 0, 2) }
-    drop_picture(p)
-    let from = std.perf.now_ns()
-    edit(mut a, png)
-    Mac.flush(Mac.transaction_class())
-    let opened = std.perf.now_ns() - from
-    Mac.release(png)
+    let opened = open_made_up(mut a, whole)
     if a.editors.len() != 1 { return say(false, "editor for a whole screen") }
     let failed = say(!Mac.is_visible(a.editors[0].window), "editor for a whole screen laid out in ${ms(opened)}, hidden")
     let just_open = memory_now()
+    failed += check_snapping(mut a)
     let frames: Vec<u64> = []
     let readies: Vec<u64> = []
     let n: u64 = 0
@@ -305,7 +344,7 @@ priv fn check_editor(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, 
     failed += say(steps == n + 5, "$steps steps undone")
     rest(mut a, 800_000_000)
     let open = memory_now()
-    let (window, base) = drop_editor(mut a, 0)
+    let (window, base) = close_first(mut a)
     rest(mut a, 1_200_000_000)
     let closed = memory_now()
     tell("${mb(before)} MB before, ${mb(just_open)} MB just opened, ${mb(open)} MB after all marks, ${mb(closed)} MB closed")
@@ -349,25 +388,74 @@ priv fn check_screen(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, 
 }
 
 priv fn check_memory(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, objc.BlockRuntime } {
-    let end = std.perf.now_ns() + 1_500_000_000
-    while std.perf.now_ns() < end { turn(mut a, end) }
+    rest(mut a, 1_500_000_000)
     let left = memory_now()
-    let failed = say(left <= MOST_MEMORY, "after all pictures ${mb(left)} MB are left, at most ${MOST_MEMORY / 1_000_000}")
-    // run.sh reads this line and lets macOS say what they are.
-    std.sys.Stdio.eprintln("      holding still as process ${Mac.pid()}")
-    let look = std.perf.now_ns() + 5_000_000_000
-    while std.perf.now_ns() < look { turn(mut a, look) }
+    say(left <= MOST_MEMORY, "after all pictures and the editor ${mb(left)} MB are left, at most ${MOST_MEMORY / 1_000_000}")
+}
+
+/// Stands still under a name that run.sh waits for, so that macOS can say what is in memory.
+priv fn hold(mut a: App, name: str) needs { std.sys.Stdio, Mac, std.Unsafe, objc.BlockRuntime } {
+    std.sys.Stdio.eprintln("      $name as process ${Mac.pid()}")
+    rest(mut a, 2_500_000_000)
+}
+
+/// Opens the settings, uses every control twice that changes nothing outside of clottr, and closes them.
+priv fn use_settings(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, objc.BlockRuntime } {
+    let pool = Mac.pool_push()
+    defer Mac.pool_pop(pool)
+    act_on(mut a, 5)
+    if a.settings.len() != 1 { return say(false, "settings") }
+    let failed: u64 = 0
+    if a.settings[0].controls.len() != core.SET_LOGIN + 1 || Mac.is_visible(a.settings[0].window) { failed += say(false, "settings built and hidden") }
+    for i in [core.SET_COPY, core.SET_PREVIEW, core.SET_EDITOR, core.SET_SAVE, core.SET_HALF, core.SET_SHADOW] {
+        let c = a.settings[0].controls[i]
+        for round in 1u64..=2 {
+            let was = switch_of(a.prefs, i)
+            Mac.click(c, 0)
+            read_notes(mut a)
+            if switch_of(a.prefs, i) == was { failed += say(false, "switch $i did nothing at click $round") }
+        }
+    }
+    let format = a.settings[0].controls[core.SET_FORMAT]
+    for f in [2i64, 0] {
+        Mac.choose(format, f)
+        let _ = Mac.act_as(a.app, Mac.sel(c"use:"), a.hand.raw, format.raw)
+        read_notes(mut a)
+        if a.prefs.format != f { failed += say(false, "format $f wasn't taken") }
+    }
+    for round in 1u64..=2 {
+        Mac.click(a.settings[0].controls[core.SET_AGAIN], 0)
+        read_notes(mut a)
+        if !(a.settings[0].recording is .Some(_)) { failed += say(false, "shortcut button did nothing at click $round") }
+        a.settings[0].recording = .None
+        take_keys(mut a)
+    }
+    // A choice nobody knows, and a control that is gone.
+    act_on(mut a, 18446744073709551615)
+    used(mut a, 1)
+    drop_settings(mut a)
     failed
 }
 
-/// The real app with its menu bar icon, for run.sh to measure. Asks for nothing and ends by itself.
-priv fn wait_idle() -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, objc.BlockRuntime } {
-    let a = start(false, Mac.general_board(Mac.board_class()))
-    std.sys.Stdio.eprintln("idle as process ${Mac.pid()}")
-    let end = std.perf.now_ns() + 16_000_000_000
-    while std.perf.now_ns() < end { turn(mut a, end) }
-    drop_keys(mut a)
-    0
+priv fn switch_of(p: Prefs, i: u64) -> bool {
+    if i == core.SET_COPY { p.copy } else if i == core.SET_PREVIEW { p.preview } else if i == core.SET_EDITOR { p.editor } else if i == core.SET_SAVE { p.save } else if i == core.SET_HALF { p.half } else { p.shadow }
+}
+
+/// The settings come last, because macOS keeps something once they were open. Four times tell whether
+/// that is a cache, which stays the same, or a leak, which grows.
+priv fn check_settings(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, objc.BlockRuntime } {
+    hold(mut a, "before the settings")
+    let before = memory_now()
+    let failed = use_settings(mut a)
+    rest(mut a, 1_000_000_000)
+    let one = memory_now()
+    hold(mut a, "after the settings")
+    for _i in 0..3 { failed += use_settings(mut a) }
+    rest(mut a, 1_000_000_000)
+    let four = memory_now()
+    if failed == 0 { let _ = say(true, "every switch, the format and a shortcut used twice in a row, four times over") }
+    failed += say(four <= one + 1_000_000, "${mb(before)} MB before the settings, ${mb(one)} MB after them, ${mb(four)} MB after three more times, at most 1 MB more")
+    failed + say(four <= MOST_AFTER_SETTINGS, "at most ${MOST_AFTER_SETTINGS / 1_000_000} MB once the settings were open")
 }
 
 /// Runs one step. An exception leaves it at once, and `app` empty.
@@ -394,7 +482,8 @@ pub fn run_step(ctx: Option<std.ffi.Ptr<u8>>) {
             5 => check_windows(mut a)
             6 => check_editor(mut a)
             7 => check_screen(mut a)
-            _ => { let bad = check_memory(mut a); drop_keys(mut a); bad }
+            8 => check_memory(mut a)
+            _ => { let bad = check_settings(mut a); drop_keys(mut a); bad }
         }
         at.write(Step { app: std.hot.box_new<App>(move a), failed: s.failed + failed, ..s })
     }
@@ -482,20 +571,23 @@ priv fn show() -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, objc.BlockRuntime 
             while std.perf.now_ns() < end { settle_notes(mut a, end) }
             failed += photograph(a, "/tmp/clottr-editor.png")
             a.editors[0].stale = false
-            let _ = drop_editor(mut a, 0)
+            let _ = close_first(mut a)
         }
     }
     drop_keys(mut a)
     failed
 }
 
-pub fn check(mode: str) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, objc.BlockRuntime, objc.TryRuntime, objc.Runtime } {
-    match mode {
+pub fn run_check(mode: str) -> u8 needs { std.sys.Stdio, Mac, std.Unsafe, objc.BlockRuntime, objc.TryRuntime, objc.Runtime } {
+    let pool = Mac.pool_push()
+    let failed = match mode {
         "--test" => self_test()
-        "--idle" => wait_idle()
         "--show" => show()
         "--permission" => say(Mac.may_capture(), "screen recording permission")
         "--ask" => say(Mac.ask_capture(), "screen recording permission, after asking")
         _ => say(false, "use --test, --show, --permission or --ask")
     }
+    Mac.pool_pop(pool)
+    std.sys.Stdio.eprintln("RESULT: ${if failed == 0 { "all good" } else { "$failed failed" }}")
+    if failed == 0 { 0 } else { 1 }
 }
