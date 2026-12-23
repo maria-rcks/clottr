@@ -48,6 +48,7 @@ test "file names are filled in and safe" {
     assert file_name("../../x", at, 1, 1, "") == "-..-x"
     assert file_name(" . ", at, 1, 1, "") == "clottr"
     assert file_name("ä".clone().replace("ä", "äääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääää"), at, 1, 1, "").len() <= 200
+    assert file_name("a {nothing} {date", at, 1, 1, "") == "a {nothing} {date" && file_name("{year}{month}{day} {hour}{minute}{second} {app}", at, 1, 1, "{date}") == "20260309 070500 {date}"
     assert numbered("a", 1, "png") == "a.png" && numbered("a", 2, "png") == "a 2.png"
 }
 

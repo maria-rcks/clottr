@@ -16,6 +16,9 @@ compile() {
   # Blood 0.0.19 lets clang merge the slots that hold selectors into one block. Apple's linker sorts them,
   # and messages then go out under the wrong name. Fixed in Blood after 0.0.19 (#1460).
   f="$(sed -n 's/^cflags: //p' "$w/$2-ir/MANIFEST.txt") -mno-global-merge"
+  # Unwind tables that hold at every call, as Apple's compiler makes them, instead of at every single
+  # instruction. Exceptions start at calls. That saves 50 KB.
+  sed -i -E '/^attributes #/ s/ uwtable / uwtable(sync) /' "$w/$2-ir"/*.ll
   # Blood spells one of LLVM's own functions as LLVM 19 does. An older clang doesn't know it and leaves a call.
   if [ "$(clang -dumpversion | cut -d. -f1)" -lt 19 ]; then sed -i 's/@llvm\.eh\.typeid\.for\.p0(/@llvm.eh.typeid.for(/g' "$w/$2-ir"/*.ll; fi
   # Files with code that runs for every pixel are made fast, all others small.

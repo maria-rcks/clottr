@@ -11,18 +11,49 @@ priv fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
 /// Fills in `{date} {time} {year} {month} {day} {hour} {minute} {second} {width} {height} {app}`.
 /// The result is one safe file name: no slashes or colons, no leading dot, at most 200 bytes.
 pub fn file_name(pattern: str, at: Moment, w: u64, h: u64, app: str) -> str {
-    let out = pattern.clone()
-        .replace("{date}", "${at.year}-${two(at.month)}-${two(at.day)}")
-        .replace("{time}", "${two(at.hour)}.${two(at.minute)}.${two(at.second)}")
-        .replace("{year}", "${at.year}").replace("{month}", two(at.month)).replace("{day}", two(at.day))
-        .replace("{hour}", two(at.hour)).replace("{minute}", two(at.minute)).replace("{second}", two(at.second))
-        .replace("{width}", "$w").replace("{height}", "$h").replace("{app}", app)
-        .replace("/", "-").replace(":", ".").replace("\n", " ").replace("\0", "")
+    // One walk over the pattern. The library's `replace` is made for more, and would take 18 KB of the app.
+    let out = std.bytes.Bytes.new()
+    let p: [u8] = pattern
+    let i: u64 = 0
+    while i < p.len() {
+        if p[i] == '{' {
+            let end = i + 1
+            while end < p.len() && p[end] != '}' { end += 1 }
+            if end < p.len() {
+                if value_of(p[i + 1..end], at, w, h, app) is .Some(v) { out.push_str(v); i = end + 1; continue }
+            }
+        }
+        out.push_byte(p[i])
+        i += 1
+    }
+    let clean = std.bytes.Bytes.new()
+    for k in 0..out.len() {
+        let c = out.view_of()[k]
+        if c == 0 { continue }
+        clean.push_byte(if c == '/' { '-' } else if c == ':' { '.' } else if c == 10 || c == 13 { ' ' } else { c })
+    }
+    let out = std.text.from_utf8_lossy(clean)
     let start: u64 = 0
     while start < out.len() && (out.byte(start) == '.' || out.byte(start) == ' ') { start += 1 }
     let end = if out.len() - start > 200 { out.floor_char_boundary(start + 200) } else { out.len() }
     let clean = out[start..end].trim()
     if clean.is_empty() { "clottr" } else { clean }
+}
+
+/// What stands for `name` in a pattern, without its braces.
+priv fn value_of(name: [u8], at: Moment, w: u64, h: u64, app: str) -> Option<str> {
+    if name == b"date" { return .Some("${at.year}-${two(at.month)}-${two(at.day)}") }
+    if name == b"time" { return .Some("${two(at.hour)}.${two(at.minute)}.${two(at.second)}") }
+    if name == b"year" { return .Some("${at.year}") }
+    if name == b"month" { return .Some(two(at.month)) }
+    if name == b"day" { return .Some(two(at.day)) }
+    if name == b"hour" { return .Some(two(at.hour)) }
+    if name == b"minute" { return .Some(two(at.minute)) }
+    if name == b"second" { return .Some(two(at.second)) }
+    if name == b"width" { return .Some("$w") }
+    if name == b"height" { return .Some("$h") }
+    if name == b"app" { return .Some(app.clone()) }
+    .None
 }
 
 /// `name.png`, or `name 2.png` and so on when earlier ones exist.
