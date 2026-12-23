@@ -94,6 +94,54 @@ pub fn turned(base: Obj) -> Option<Obj> needs { Mac, std.Unsafe } {
     .Some(to)
 }
 
+/// The store of pasted pictures: `count` pixels in a mapping of `size` bytes. It only grows.
+@derive(Copy)
+pub struct Tops { at: u64, count: u64, size: u64 }
+pub const NO_TOPS: Tops = Tops { at: 0, count: 0, size: 0 }
+
+/// Adds the pixels of a surface at the end.
+pub fn with_top(t: Tops, from: Obj) -> Option<Tops> needs { Mac } {
+    let w = Mac.surface_width(from)
+    let h = Mac.surface_height(from)
+    let .Some(all) = new_sheet(t.count + w * h, 1) else { return .None }
+    if t.count > 0 { let _ = Mac.copy_bytes(all.at, t.at, t.count * 4) }
+    let _ = Mac.lock(from, 1, 0)
+    for y in 0..h { let _ = Mac.copy_bytes(all.at + (t.count + y * w) * 4, Mac.base(from) + y * surface_row(from) * 4, w * 4) }
+    let _ = Mac.unlock(from, 1, 0)
+    drop_tops(t)
+    .Some(Tops { at: all.at, count: t.count + w * h, size: all.size })
+}
+pub fn drop_tops(t: Tops) needs { Mac } { if t.at != 0 { let _ = Mac.unmap(t.at, t.size) } }
+
+@c_fn("clottr_tops")
+pub fn tops_at(store: [u32], w: u64, h: u64, row: u64, marks: u64, mut out: [u32]) {
+    // The list is lent for the call.
+    let list = std.hot.box_take<Vec<core.Mark>>(marks)
+    core.tops_into(store, core.Shape { w, h, row }, list, mut out, row)
+    std.hot.box_put<Vec<core.Mark>>(marks, move list)
+}
+
+/// What everything else is painted on: the original, or a copy of it with the pasted pictures.
+@derive(Copy)
+priv struct Page { at: u64, count: u64, row: u64, copy: Option<Sheet> }
+priv fn page_of(base: Obj, tops: Tops, marks: [core.Mark]) -> Page needs { Mac } {
+    let plain = Page { at: Mac.base(base), count: surface_count(base), row: surface_row(base), copy: .None }
+    let any = false
+    for m in marks { if m.kind is .Picture { any = true } }
+    if !any || tops.at == 0 { return plain }
+    let w = Mac.surface_width(base)
+    let h = Mac.surface_height(base)
+    let .Some(s) = new_sheet(w, h) else { return plain }
+    for y in 0..h { let _ = Mac.copy_bytes(s.at + y * w * 4, plain.at + y * plain.row * 4, w * 4) }
+    let own: Vec<core.Mark> = []
+    for m in marks { if m.kind is .Picture { own.push(m.clone()) } }
+    let list = std.hot.box_new<Vec<core.Mark>>(move own)
+    Mac.tops(tops.at, tops.count, w, h, w, list, s.at, w * h)
+    let gone = std.hot.box_into_inner<Vec<core.Mark>>(list)
+    let _ = gone.len()
+    Page { at: s.at, count: w * h, row: w, copy: .Some(s) }
+}
+
 /// One of several tiles to paint at the same time.
 @repr(C) @derive(Copy)
 pub struct TileWork { px: u64, count: u64, w: u64, h: u64, row: u64, marks: u64, view: Spot, out: u64, out_n: u64, out_row: u64 }
@@ -107,10 +155,11 @@ pub fn paint_one(work: u64, i: u64) {
 }
 
 /// Paints several parts at once, each into a surface of its own, on as many threads as macOS has to spare.
-pub fn paint_tiles(base: Obj, marks: [core.Mark], views: [core.Area], into: [Obj]) needs { Mac, std.Unsafe } {
+pub fn paint_tiles(base: Obj, tops: Tops, marks: [core.Mark], views: [core.Area], into: [Obj]) needs { Mac, std.Unsafe } {
     let work = Mac.calloc(views.len(), std.mem.size_of<TileWork>())
     let at = std.ffi.MutPtr.from_raw<TileWork>(work)
     let _ = Mac.lock(base, 1, 0)
+    let page = page_of(base, tops, marks)
     for i in 0..views.len() {
         let v = views[i]
         let _ = Mac.lock(into[i], 0, 0)
@@ -119,7 +168,7 @@ pub fn paint_tiles(base: Obj, marks: [core.Mark], views: [core.Area], into: [Obj
         for m in marks { own.push(m.clone()) }
         let row = surface_row(into[i])
         at.write_at(i, TileWork {
-            px: Mac.base(base), count: surface_count(base), w: Mac.surface_width(base), h: Mac.surface_height(base), row: surface_row(base),
+            px: page.at, count: page.count, w: Mac.surface_width(base), h: Mac.surface_height(base), row: page.row,
             marks: std.hot.box_new_shared<Vec<core.Mark>>(move own), view: Spot { x: v.x, y: v.y, w: v.w, h: v.h }, out: Mac.base(into[i]), out_n: surface_count(into[i]), out_row: row,
         })
     }
@@ -129,15 +178,18 @@ pub fn paint_tiles(base: Obj, marks: [core.Mark], views: [core.Area], into: [Obj
         let _ = gone.len()
         let _ = Mac.unlock(into[i], 0, 0)
     }
+    if page.copy is .Some(c) { drop_sheet(c) }
     let _ = Mac.unlock(base, 1, 0)
     Mac.free(work)
 }
 
 /// Paints the part `view` of the surface with `marks` into memory at `out`.
-pub fn paint(base: Obj, mut marks: Vec<core.Mark>, view: core.Area, out: u64, out_row: u64) needs { Mac } {
-    let list = std.hot.box_new<Vec<core.Mark>>(move std.mem.take(mut marks))
+pub fn paint(base: Obj, tops: Tops, mut marks: Vec<core.Mark>, view: core.Area, out: u64, out_row: u64) needs { Mac } {
     let _ = Mac.lock(base, 1, 0)
-    Mac.paint(Mac.base(base), surface_count(base), Mac.surface_width(base), Mac.surface_height(base), surface_row(base), list, Spot { x: view.x, y: view.y, w: view.w, h: view.h }, out, out_row * (view.h - 1).to_u64() + view.w.to_u64(), out_row)
+    let page = page_of(base, tops, marks)
+    let list = std.hot.box_new<Vec<core.Mark>>(move std.mem.take(mut marks))
+    Mac.paint(page.at, page.count, Mac.surface_width(base), Mac.surface_height(base), page.row, list, Spot { x: view.x, y: view.y, w: view.w, h: view.h }, out, out_row * (view.h - 1).to_u64() + view.w.to_u64(), out_row)
+    if page.copy is .Some(c) { drop_sheet(c) }
     let _ = Mac.unlock(base, 1, 0)
     marks = std.hot.box_into_inner<Vec<core.Mark>>(list)
 }
@@ -160,10 +212,10 @@ pub fn ground_alone(crop: core.Area, b: core.Backdrop) -> Option<Sheet> needs { 
 }
 
 /// The finished picture as `core` describes it, with straight alpha where it has any.
-pub fn finish(base: Obj, mut e: core.Edit) -> Option<Sheet> needs { Mac } {
+pub fn finish(base: Obj, tops: Tops, mut e: core.Edit) -> Option<Sheet> needs { Mac } {
     let crop = e.now.crop.within(e.shape.area())
     let .Some(s) = new_sheet(crop.w.to_u64(), crop.h.to_u64()) else { return .None }
-    paint(base, mut e.now.marks, crop, s.at, s.w)
+    paint(base, tops, mut e.now.marks, crop, s.at, s.w)
     if e.now.backdrop is .Some(b) { s = match grounded(s, b) { .Some(g) => g, .None => { return .None } } }
     if e.now.half {
         let to = core.halved_shape(core.Shape { w: s.w, h: s.h, row: s.w })

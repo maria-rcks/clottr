@@ -35,16 +35,21 @@ if [ "${1:-}" = --test ]; then
   [ -n "$own" ] || { echo "FAIL  clottr didn't start"; exit 1; }
   idle "$own" > "$logs/idle-says" & measured=$!
   start test & tested=$!
-  if pid=$(process "before the settings"); then heap -s "$pid" > "$logs/heap-before" 2>/dev/null; fi
-  if pid=$(process "after the settings"); then heap -s "$pid" > "$logs/heap-after" 2>/dev/null; footprint -p "$pid" > "$logs/kinds" 2>&1; fi
+  # What macOS counts, by kind, at each point where the test stands still.
+  for at in "before the crashes" "after the crashes" "before printing" "after printing" "before the settings" "after the settings"; do
+    if pid=$(process "$at"); then footprint -p "$pid" > "$logs/kinds $at" 2>&1; case "$at" in *settings|*printing) heap -s "$pid" > "$logs/heap $at" 2>/dev/null;; esac; fi
+  done
   wait $tested; wait $measured; idle_ok=$?
   cat "$logs/test"
   # A crash leaves no result. The last step that began is the one it ended in.
   grep -q "^RESULT" "$logs/test" || echo "FAIL  the test ended early, in step $(grep -E '^[0-9]+\. ' "$logs/test" | tail -n 1)"
   # The same pictures again, read with zlib as most other apps do.
   python3 check-png.py /tmp/clottr-check; zlib_ok=$?; rm -rf /tmp/clottr-check
-  echo "What opening the settings once leaves behind:"; python3 heap-diff.py "$logs/heap-before" "$logs/heap-after"
-  echo "All memory after that, by kind:"; head -40 "$logs/kinds" 2>/dev/null
+  for what in "the crashes" printing "the settings"; do
+    echo "What $what cost, by kind of memory:"; python3 heap-diff.py --kinds "$logs/kinds before $what" "$logs/kinds after $what"
+    [ -s "$logs/heap after $what" ] && python3 heap-diff.py "$logs/heap before $what" "$logs/heap after $what"
+  done
+  echo "All memory at the end, by kind:"; head -40 "$logs/kinds after the settings" 2>/dev/null
   echo "Waiting, seen from outside:"; cat "$logs/idle-says"
   [ $idle_ok = 0 ] && [ $zlib_ok = 0 ] && grep -q "^RESULT: all good" "$logs/test" && echo "ALL GOOD" || { echo "FAILED"; exit 1; }
 else

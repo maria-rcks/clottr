@@ -243,6 +243,8 @@ pub shareable extern service Mac {
     @objc("preferredLanguages") fn languages(cls: Obj) -> Obj // +NSLocale
     @objc("supportedRecognitionLanguagesAndReturnError:") fn known_languages(r: Obj, error: u64) -> Option<Obj> // -VNRecognizeTextRequest
     @objc("setRecognitionLanguages:") fn set_languages(r: Obj, list: Obj) // -VNRecognizeTextRequest
+    fn tops(store: u64, count: u64, w: u64, h: u64, row: u64, marks: u64, out: u64, out_n: u64) = "clottr_tops"
+    @c_symbol("clottr_tops") fn keep_tops() -> std.ffi.CFn<fn([u32], u64, u64, u64, u64, mut [u32]) -> ()>
     fn read_marks(at: u64, size: u64, w: u64, h: u64) -> u64 = "clottr_marks"
     fn read_marks_of(@ptr bytes: [u8], size: u64, w: u64, h: u64) -> u64 = "clottr_marks"
     @c_symbol("clottr_marks") fn keep_marks_call() -> std.ffi.CFn<fn([u8], u64, u64) -> u64>

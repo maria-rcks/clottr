@@ -13,8 +13,8 @@ rm -rf "$out"; mkdir -p "$out"
 compile() {
   blood build "$1" --target macos-arm64 --emit ir -o "$w/$2-ir" >/dev/null
   mkdir -p "$out/$2"
-  # Blood 0.0.19 lets clang merge the slots that hold selectors into one block. Apple's linker sorts them,
-  # and messages then go out under the wrong name. Fixed in Blood after 0.0.19 (#1460).
+  # Left alone, clang merges the slots that hold selectors into one block. Apple's linker sorts them, and
+  # messages then go out under the wrong name. Blood sets this only when it links by itself (#1460).
   f="$(sed -n 's/^cflags: //p' "$w/$2-ir/MANIFEST.txt") -mno-global-merge"
   # A Blood program that breaks a rule ends with `_exit(101)`. That call goes to app/rescue.blood first, which
   # writes an unsaved picture to disk.

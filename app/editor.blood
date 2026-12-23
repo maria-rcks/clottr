@@ -22,6 +22,8 @@ pub struct Editor {
     turned: u64, free_color: Option<u32>
     /// Every original there was, as it came, and whether it is see-through somewhere. `at` is the one in `base`.
     bases: Vec<(Obj, bool)>, at: u64
+    /// The pixels of pictures pasted onto it.
+    tops: Tops
     edit: core.Edit, glass: core.Glass, w: i64, h: i64, scale: f64
     tool: core.Tool, color: u64, size: u64
     /// Which tool of each place in the bar shows, the place being pressed and until when that is short,
@@ -39,7 +41,7 @@ pub struct Editor {
 }
 
 /// What the app has to do after an event.
-pub enum Outcome { Nothing, Changed, Save, SaveAs, Close, DragOut, Colors, Read, Add, Pin, Print }
+pub enum Outcome { Nothing, Changed, Save, SaveAs, Close, DragOut, Colors, Read, Add, Pin, Print, Paste }
 
 /// Backdrops to go through, ending with none.
 const GROUNDS: [(u32, u32); 3] = [(0x2C2C30, 0x141416), (0xE51732, 0x5A0A1C), (0x0A84FF, 0x30D158)]
@@ -92,7 +94,7 @@ pub fn open_editor(png: Obj, free: Rect, scale: f64, hand: Obj, quiet: bool) -> 
     Mac.set_hidden(shelf, true)
     let e = Editor {
         window, view, hand, root, ground, paper, frame, knobs, guides, bar, lights: [], tiles: [],
-        base, original, turned: 0, free_color: .None, bases: [(Mac.retain(base), clear)], at: 0, edit: core.Edit.of(shape, clear), glass: core.Glass { x: 0.0, y: 0.0, zoom: 1.0 }, w: a.w, h: a.h, scale,
+        base, original, turned: 0, free_color: .None, bases: [(Mac.retain(base), clear)], at: 0, tops: NO_TOPS, edit: core.Edit.of(shape, clear), glass: core.Glass { x: 0.0, y: 0.0, zoom: 1.0 }, w: a.w, h: a.h, scale,
         tool: .Draw(.Arrow), color: 0, size: 1, fronts: [0, 1, 2, 4, 6, 8, 9, 10, 13], pressed: .None, out: .None, shelf, drag: .Nothing, from: core.Pt { x: 0.0, y: 0.0 }, last: core.Pt { x: 0.0, y: 0.0 }, crop: .None, down: Spot2 { x: 0.0, y: 0.0 }, guide_x: .None, guide_y: .None,
         field: .None, field_at: core.Pt { x: 0.0, y: 0.0 }, kept: "", kept_base: 0, stale: false, quiet, opened: std.perf.now_ns(),
     }
@@ -148,8 +150,8 @@ pub fn add_picture(mut e: Editor, from: Obj, area: core.Area) -> Outcome needs {
     let none: Vec<core.Mark> = []
     let _ = Mac.lock(all, 0, 0)
     let row = surface_row(all)
-    paint(old, mut none, j.old, Mac.base(all), row)
-    paint(from, mut none, area, Mac.base(all) + (j.added.y.to_u64() * row + j.added.x.to_u64()) * 4, row)
+    paint(old, NO_TOPS, mut none, j.old, Mac.base(all), row)
+    paint(from, NO_TOPS, mut none, area, Mac.base(all) + (j.added.y.to_u64() * row + j.added.x.to_u64()) * 4, row)
     let clear = Mac.has_clear(Mac.base(all), surface_count(all), j.shape.w, j.shape.h, row)
     let _ = Mac.unlock(all, 0, 0)
     e.bases.push((all, clear))
@@ -168,9 +170,32 @@ pub fn turn_picture(mut e: Editor, quarters: u64) -> Outcome needs { Mac, std.Un
     .Changed
 }
 
+/// Pastes a picture onto the open one. The three sizes in the bar make it more or less see-through.
+pub fn paste_on(mut e: Editor, png: Obj) -> Outcome needs { Mac, std.Unsafe } {
+    let .Some(from) = surface_of(png) else { return .Nothing }
+    defer Mac.release(from)
+    let at = e.tops.count
+    let .Some(t) = with_top(e.tops, from) else { return .Nothing }
+    e.tops = t
+    e.edit.remember()
+    let m = core.placed_image(at, Mac.surface_width(from), Mac.surface_height(from), e.edit.now.crop)
+    e.edit.now.marks.push(m.clone())
+    spoil(mut e, e.edit.touched(m))
+    e.edit.chosen = .Some(e.edit.now.marks.len() - 1)
+    e.tool = .Select
+    show_bar(mut e)
+    finish_change(mut e)
+}
+
 /// Puts the marks of an earlier time back. They are the state to begin with, so undo stops there.
 pub fn restore(mut e: Editor, move s: core.State) needs { Mac, std.Unsafe } {
     e.edit.now = move s
+    // Pictures whose pixels weren't kept can't be shown.
+    let i = e.edit.now.marks.len()
+    while i > 0 {
+        i -= 1
+        if e.edit.now.marks[i].kind is .Picture && !e.edit.now.marks[i].image.fits(e.tops.count) { let _ = e.edit.now.marks.remove(i) catch { std.NotFound {} => { return } } }
+    }
     for i in 0..e.edit.now.marks.len() { let m = e.edit.now.marks[i].clone(); write(mut m); e.edit.now.marks[i] = move m }
     follow_base(mut e)
     all_again(mut e)
@@ -184,7 +209,7 @@ pub fn take_color(mut e: Editor, c: u32) -> Outcome needs { Mac, std.Unsafe } {
     e.free_color = .Some(c)
     e.color = 6
     show_bar(mut e)
-    restyle(mut e)
+    restyle(mut e, false)
 }
 
 /// Takes the window apart before letting go of it, so that no picture stays even if macOS keeps the
@@ -204,6 +229,7 @@ pub fn close_editor(move e: Editor) -> (i64, i64) needs { Mac, std.Unsafe } {
     let held = (Mac.holders(e.window), Mac.holders(e.base) - (if e.turned == 0 { 1 } else { 0 }))
     Mac.release(e.base)
     for b in e.bases { Mac.release(b.0) }
+    drop_tops(e.tops)
     Mac.release(e.window)
     held
 }
@@ -211,7 +237,8 @@ pub fn close_editor(move e: Editor) -> (i64, i64) needs { Mac, std.Unsafe } {
 /// The editor's picture as it would be pasted now. The caller owns the sheet.
 pub fn picture_now(mut e: Editor) -> Option<Sheet> needs { Mac } {
     let base = e.base
-    finish(base, mut e.edit)
+    let tops = e.tops
+    finish(base, tops, mut e.edit)
 }
 
 /// Pixels per point at which the picture has the size it had on screen.
@@ -362,7 +389,7 @@ priv fn lay_out(mut e: Editor) needs { Mac, std.Unsafe } {
                 e.tiles[i].filled = false
             }
         }
-        if which.len() > 0 { paint_tiles(e.base, e.edit.now.marks, views, into) }
+        if which.len() > 0 { paint_tiles(e.base, e.tops, e.edit.now.marks, views, into) }
         for k in 0..which.len() { Mac.set_contents(e.tiles[which[k]].layer, into[k]); Mac.release(into[k]) }
         Mac.set_frame(e.original, Rect { x: -crop.x.to_f64() * z, y: -crop.y.to_f64() * z, w: e.edit.shape.w.to_f64() * z, h: e.edit.shape.h.to_f64() * z })
         if e.edit.now.backdrop is .Some(b) {
@@ -420,7 +447,7 @@ priv fn all_again(mut e: Editor) needs { Mac, std.Unsafe } { spoil(mut e, e.edit
 /// Lines in the picture keep their look at any resolution.
 priv fn thick(e: Editor, kind: core.Kind) -> f32 {
     let s = (core.SIZES[e.size].to_f64() * e.scale).to_f32()
-    match kind { .Marker => s * 5.0, .Step => s * 2.0 + 14.0, .Text => s * 4.0 + 16.0, .Detail => s * 8.0 + 40.0, _ => s }
+    match kind { .Marker => s * 5.0, .Step => s * 2.0 + 14.0, .Text => s * 4.0 + 16.0, .Detail => s * 8.0 + 40.0, .Picture => [40.0f32, 70.0, 100.0][e.size], _ => s }
 }
 
 /// Gives a text or step its letters.
@@ -473,10 +500,12 @@ priv fn begin_text(mut e: Editor, p: core.Pt) needs { Mac, std.Unsafe } {
 }
 
 /// Changes the chosen mark, as one step for undo.
-priv fn restyle(mut e: Editor) -> Outcome needs { Mac, std.Unsafe } {
+priv fn restyle(mut e: Editor, sized: bool) -> Outcome needs { Mac, std.Unsafe } {
     let .Some(i) = e.edit.chosen else { return .Nothing }
-    e.edit.remember()
     let m = e.edit.now.marks[i].clone()
+    // A picture has no color, only a strength.
+    if m.kind is .Picture && !sized { return .Nothing }
+    e.edit.remember()
     let before = e.edit.touched(m)
     m.color = ink(e)
     m.size = thick(e, m.kind)
@@ -491,8 +520,8 @@ priv fn restyle(mut e: Editor) -> Outcome needs { Mac, std.Unsafe } {
 priv fn replace(mut e: Editor, i: u64, move m: core.Mark) {
     // While a spotlight moves, everything it reaches neither before nor after stays dark.
     let all = e.edit.shape.area()
-    spoil(mut e, e.edit.now.marks[i].reach().within(all))
-    spoil(mut e, m.reach().within(all))
+    spoil(mut e, e.edit.followed(e.edit.now.marks[i]).within(all))
+    spoil(mut e, e.edit.followed(m).within(all))
     e.edit.now.marks[i] = move m
 }
 
@@ -548,9 +577,9 @@ priv fn press_bar(mut e: Editor, part: core.BarPart) -> Outcome needs { Mac, std
             if i == 6 { return .Colors }
             e.color = i
             show_bar(mut e)
-            restyle(mut e)
+            restyle(mut e, false)
         }
-        .Size { i } => { e.size = i; show_bar(mut e); restyle(mut e) }
+        .Size { i } => { e.size = i; show_bar(mut e); restyle(mut e, true) }
         .Add => .Add
         .Backdrop => next_ground(mut e)
         .Undo => step_back(mut e, true)
@@ -594,12 +623,13 @@ pub fn mouse_down(mut e: Editor, x: f64, y: f64) -> Outcome needs { Mac, std.Uns
             lay_out(mut e)
         }
         .Crop => { e.edit.chosen = .None; e.drag = .Cropping }
-        .Draw { kind } | .Fill { kind } => {
+        .Draw { kind } | .Fill { kind } | .Rough { kind } => {
             e.edit.chosen = .None
             if kind is .Text { begin_text(mut e, p); lay_out(mut e); return .Nothing }
             e.edit.remember()
             let m = core.Mark.new(kind, p, ink(e), thick(e, kind))
             m.filled = e.tool is .Fill { .. }
+            m.rough = e.tool is .Rough { .. }
             if kind is .Step { m.number = e.edit.next_step(); write(mut m) }
             spoil(mut e, e.edit.touched(m))
             e.edit.now.marks.push(move m)
@@ -761,6 +791,7 @@ priv fn editor_key(mut e: Editor, event: Obj) -> Outcome needs { Mac, std.Unsafe
         if key == "z" { return step_back(mut e, flags & SHIFT == 0) }
         if key == "s" { return if flags & SHIFT != 0 { .SaveAs } else { .Save } }
         if key == "c" { e.stale = true; return .Changed }
+        if key == "v" { return .Paste }
         if key == "w" { return .Close }
         if key == "d" {
             let .Some(i) = e.edit.chosen else { return .Nothing }
@@ -798,8 +829,8 @@ priv fn editor_key(mut e: Editor, event: Obj) -> Outcome needs { Mac, std.Unsafe
         replace(mut e, i, e.edit.now.marks[i].shifted(if code == 123 { -by } else if code == 124 { by } else { 0.0 }, if code == 126 { -by } else if code == 125 { by } else { 0.0 }))
         return finish_change(mut e)
     }
-    if key == "[" && e.size > 0 { e.size -= 1; show_bar(mut e); return restyle(mut e) }
-    if key == "]" && e.size < 2 { e.size += 1; show_bar(mut e); return restyle(mut e) }
+    if key == "[" && e.size > 0 { e.size -= 1; show_bar(mut e); return restyle(mut e, true) }
+    if key == "]" && e.size < 2 { e.size += 1; show_bar(mut e); return restyle(mut e, true) }
     let tools = core.tools()
     for i in 0..tools.len() { if tools[i].key == key { put_back(mut e); take_tool(mut e, i) } }
     .Nothing

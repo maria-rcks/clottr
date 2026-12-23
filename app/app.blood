@@ -725,6 +725,7 @@ pub fn open_earlier(mut a: App, k: u64) needs { Mac, std.Unsafe, objc.BlockRunti
     open_data(mut a, Mac.data_file(Mac.data_class(), ns("$path.png")))
     if a.editors.len() == before { return }
     let shape = a.editors[before].edit.shape
+    a.editors[before].tops = tops_for(path)
     if marks_for(path, shape.w, shape.h) is .Some(s) { restore(mut a.editors[before], move s); hold_editor(mut a, before) }
     a.editors[before].kept = path
 }
@@ -807,7 +808,7 @@ priv fn copy_edited(mut a: App, i: u64) needs { Mac, std.Unsafe, objc.BlockRunti
             if png.raw != 0 { let _ = Mac.write_file(png, ns("${a.editors[i].kept}.png"), true); Mac.release(png) }
             a.editors[i].kept_base = b
         }
-        keep_marks(a.editors[i].kept, a.editors[i].edit.now)
+        keep_marks(a.editors[i].kept, a.editors[i].edit.now, a.editors[i].tops)
     }
     let from = std.perf.now_ns()
     let .Some(f) = picture_now(mut a.editors[i]) else { return }
@@ -880,6 +881,12 @@ pub fn after_edit(mut a: App, i: u64, what: Outcome) needs { Mac, std.Unsafe, ob
             drop_sheet(f)
             let (x, y) = middle_of(a)
             if png.raw != 0 { pin_png(mut a, png, x, y); Mac.release(png) }
+        }
+        .Paste => {
+            let got: Option<Obj> = .None
+            for kind in ["public.png", "public.jpeg", "public.tiff"] { if got is .None { got = Mac.data_for(a.board, ns(kind)) } }
+            let what: Outcome = match got { .Some(d) => paste_on(mut a.editors[i], d), .None => .Nothing }
+            if what is .Changed { copy_edited(mut a, i) } else if !a.quiet { Mac.beep() }
         }
         .Print => {
             let .Some(f) = picture_now(mut a.editors[i]) else { return }

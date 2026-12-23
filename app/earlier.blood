@@ -25,7 +25,7 @@ pub fn earlier_names(folder: str) -> Vec<str> needs { Mac, std.Unsafe } {
 
 priv fn forget(folder: str, name: str) needs { Mac } {
     let files = Mac.files(Mac.files_class())
-    for ending in ["png", "marks"] { let _ = Mac.remove_file(files, ns("$folder/$name.$ending"), 0) }
+    for ending in ["png", "marks", "tops"] { let _ = Mac.remove_file(files, ns("$folder/$name.$ending"), 0) }
 }
 
 /// Deletes all but the latest `most`.
@@ -51,10 +51,26 @@ pub fn keep_original(png: Obj, folder: str) -> str needs { Mac, std.Unsafe } {
 }
 
 /// Writes the marks next to the original, as long as that is still there.
-pub fn keep_marks(path: str, s: core.State) needs { Mac } {
+pub fn keep_marks(path: str, s: core.State, tops: Tops) needs { Mac } {
     if path.is_empty() || !Mac.exists(Mac.files(Mac.files_class()), ns("$path.png")) { return }
     let bytes = s.kept()
     let _ = Mac.write_file(Mac.data_of(Mac.data_class(), bytes, bytes.len()), ns("$path.marks"), true)
+    // Pasted pictures only change by one more coming, so the size says whether they are written already.
+    if tops.count == 0 || Mac.length(Mac.data_file(Mac.data_class(), ns("$path.tops")) ?? Mac.autorelease(Mac.new(Mac.data_class()))) == tops.count * 4 { return }
+    let d = Mac.init_capacity(Mac.alloc(Mac.data_class()), tops.count * 4)
+    Mac.append_at(d, tops.at, tops.count * 4)
+    let _ = Mac.write_file(d, ns("$path.tops"), true)
+    Mac.release(d)
+}
+
+/// The pixels of pictures that were pasted onto an earlier capture.
+pub fn tops_for(path: str) -> Tops needs { Mac } {
+    let .Some(d) = Mac.data_file(Mac.data_class(), ns("$path.tops")) else { return NO_TOPS }
+    let count = Mac.length(d) / 4
+    if count == 0 { return NO_TOPS }
+    let .Some(s) = new_sheet(count, 1) else { return NO_TOPS }
+    let _ = Mac.copy_bytes(s.at, Mac.bytes(d), count * 4)
+    Tops { at: s.at, count, size: s.size }
 }
 
 @c_fn("clottr_marks")

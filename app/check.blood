@@ -120,7 +120,7 @@ priv fn check_clipboard(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsaf
             if made_up(whole.w.to_u64(), whole.h.to_u64()) is .Some(q) {
                 if new_sheet(area.w.to_u64(), area.h.to_u64()) is .Some(want) {
                     let none: Vec<core.Mark> = []
-                    paint(q.surface, mut none, area, want.at, want.w)
+                    paint(q.surface, NO_TOPS, mut none, area, want.at, want.w)
                     if Mac.data_for(a.board, ns("public.png")) is .Some(d) { if first_wrong(d, want) is .Some(w) { good = say(false, "${area.w}x${area.h}: $w") == 0 } }
                     drop_sheet(want)
                 }
@@ -217,7 +217,8 @@ priv fn leave_for_zlib(mut a: App, n: u64) needs { Mac } {
     let .Some(s) = new_sheet(480, 300) else { return }
     defer drop_sheet(s)
     let base = a.editors[0].base
-    paint(base, mut a.editors[0].edit.now.marks, core.Area { x: 300, y: 200, w: 480, h: 300 }, s.at, s.w)
+    let tops = a.editors[0].tops
+    paint(base, tops, mut a.editors[0].edit.now.marks, core.Area { x: 300, y: 200, w: 480, h: 300 }, s.at, s.w)
     let png = Obj { raw: png_of_sheet(s, false, 2) }
     let _ = Mac.write_file(png, ns("/tmp/clottr-check/p$n.png"), false)
     let _ = Mac.write_file(Mac.data_with(Mac.data_class(), s.at, 480 * 300 * 4), ns("/tmp/clottr-check/p$n.raw"), false)
@@ -344,6 +345,24 @@ priv fn check_editor(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, 
         if !a.editors[0].edit.now.marks[m].filled { failed += say(false, "$name isn't filled") }
         a.editors[0].edit.chosen = .Some(m)
     }
+    // The picture on the clipboard pasted onto itself, blurred across its edge, and drawn on by hand.
+    let marks = a.editors[0].edit.now.marks.len()
+    after_edit(mut a, 0, .Paste)
+    let _ = await_job(mut a)
+    let laid = pasted_wrong(mut a)
+    let k = a.editors[0].edit.now.marks.len()
+    failed += say(laid is .None && k == marks + 1 && a.editors[0].edit.now.marks[k - 1].kind is .Picture, "a picture pasted onto it: ${laid ?? "right"}")
+    a.editors[0].edit.chosen = .None
+    for (tool, name) in [(core.Tool.Draw(.Blur), "a blur over it"), (.Rough(.Arrow), "a hand-drawn arrow"), (.Rough(.Circle), "a hand-drawn circle")] {
+        a.editors[0].tool = tool
+        let _ = drag_mouse(mut a, 180.0, 150.0, 260.0, 160.0, mut frames)
+        let _ = await_job(mut a)
+        let wrong = pasted_wrong(mut a)
+        if wrong is .Some(w) { failed += say(false, "$name: $w") }
+        a.editors[0].edit.chosen = .None
+    }
+    let last = a.editors[0].edit.now.marks.len() - 1
+    a.editors[0].edit.chosen = .Some(last)
     let tinted = take_color(mut a.editors[0], 0x123456)
     after_edit(mut a, 0, tinted)
     let _ = await_job(mut a)
@@ -383,7 +402,7 @@ priv fn check_editor(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, 
     failed += say(ground_wrong is .None, "with a backdrop: ${ground_wrong ?? "right"}")
     let steps: u64 = 0
     while a.editors[0].edit.undo() { steps += 1 }
-    failed += say(steps == n + 11, "$steps steps undone")
+    failed += say(steps == n + 15, "$steps steps undone")
     rest(mut a, 800_000_000)
     let open = memory_now()
     let (window, base) = close_first(mut a)
@@ -709,6 +728,16 @@ priv fn check_scrolling(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsaf
     failed + say(after <= before + 3_000_000, "${mb(before)} MB before scrolling, ${mb(after)} MB after, at most 3 MB more")
 }
 
+/// Memory after each part of something, so that one run tells which part costs it.
+struct Trail { last: u64, text: str }
+priv fn Trail.mark(mut t: Trail, name: str) needs { Mac } {
+    let now = memory_now()
+    let grown = now > t.last
+    let by = if grown { now - t.last } else { t.last - now }
+    if by >= 100_000 { t.text.push(" $name ${if grown { "+" } else { "-" }}${mb(by)}") }
+    t.last = now
+}
+
 /// The ways in which `--die` ends: in the middle of making the PNG, with an unsaved picture in the preview,
 /// while scrolling, with marks in the editor, and by reading memory that isn't there.
 const DEATHS: [str; 5] = ["making a picture", "a picture in the preview", "scrolling", "the editor", "a fault of memory"]
@@ -747,6 +776,8 @@ pub fn die(way: u64) needs { std.sys.Stdio, Mac, std.Unsafe, objc.BlockRuntime }
 
 /// Lets a second process crash in every way, and looks at what the next start would offer.
 priv fn check_crash(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, objc.BlockRuntime } {
+    stand_still(mut a, "before the crashes")
+    let trail = Trail { last: memory_now(), text: "" }
     let failed: u64 = 0
     let _ = left_behind(true)
     let .Some(p) = made_up(DEAD_W, DEAD_H) else { return say(false, "picture in shared memory") }
@@ -755,6 +786,7 @@ priv fn check_crash(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, o
     for y in 0..DEAD_H { let _ = Mac.copy_bytes(want.at + y * DEAD_W * 4, Mac.base(p.surface) + y * p.row, DEAD_W * 4) }
     let _ = Mac.unlock(p.surface, 1, 0)
     drop_picture(p)
+    trail.mark("the picture to compare with")
     for way in 0..DEATHS.len() {
         let pool = Mac.pool_push()
         defer Mac.pool_pop(pool)
@@ -766,14 +798,18 @@ priv fn check_crash(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, o
         Mac.set_words(task, words)
         Mac.set_errors(task, Mac.nowhere(Mac.file_class()))
         if !Mac.launch(task, 0) { Mac.release(task); failed += say(false, "a second process"); continue }
+        trail.mark("started")
         let end = std.perf.now_ns() + 6_000_000_000
         while Mac.is_running(task) && std.perf.now_ns() < end { rest(mut a, 10_000_000) }
         let status: i32 = if Mac.is_running(task) { Mac.end_task(task); -1 } else { Mac.exit_status(task) }
         Mac.release(task)
+        trail.mark("waited for")
         let left = left_behind(true)
+        trail.mark("read back")
         if left is .None { failed += say(false, "crash with ${DEATHS[way]}: status $status, and nothing was saved"); continue }
         if left is .Some(o) {
             let wrong = first_wrong(o.png, want)
+            trail.mark("compared")
             let right = wrong is .None && status == (if way == 4 { 102 } else { 101 }) && (o.marks.len() > 0) == (way == 3)
             failed += say(right, "crash with ${DEATHS[way]}: status $status, saved ${if wrong is .Some(w) { w } else { "pixel by pixel" }}, ${o.marks.len()} bytes of marks")
             if way == 3 && right {
@@ -783,12 +819,18 @@ priv fn check_crash(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, o
                 let back = a.editors.len() == 1 && a.editors[0].edit.now.marks.len() == 1 && a.offers.len() == 0
                 failed += say(back, "opened again with its arrow")
                 if a.editors.len() > 0 { let _ = close_first(mut a) }
+                trail.mark("opened and closed")
                 continue
             }
             Mac.release(o.png)
         }
     }
     drop_sheet(want)
+    trail.mark("the picture to compare with")
+    rest(mut a, 1_000_000_000)
+    trail.mark("a second later")
+    tell("MB, where it changed:${trail.text}")
+    stand_still(mut a, "after the crashes")
     failed + say(left_behind(true) is .None, "nothing stays behind")
 }
 
@@ -838,15 +880,22 @@ priv fn check_odd(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, obj
     let path = "/tmp/clottr-print.pdf"
     let files = Mac.files(Mac.files_class())
     let _ = Mac.remove_file(files, ns(path), 0)
+    stand_still(mut a, "before printing")
+    let trail = Trail { last: memory_now(), text: "" }
     let before = memory_now()
     let printed = false
     if start_print(png, 2.0, path) is .Some(task) {
+        trail.mark("started")
         let end = std.perf.now_ns() + 10_000_000_000
         while Mac.is_running(task) && std.perf.now_ns() < end { rest(mut a, 10_000_000) }
         printed = !Mac.is_running(task) && Mac.exit_status(task) == 0
         Mac.release(task)
+        trail.mark("waited for")
     }
-    tell("${mb(before)} MB before printing, ${mb(memory_now())} MB after")
+    rest(mut a, 1_000_000_000)
+    trail.mark("a second later")
+    tell("${mb(before)} MB before printing, ${mb(memory_now())} MB after. MB, where it changed:${trail.text}")
+    stand_still(mut a, "after printing")
     let size: u64 = if Mac.data_file(Mac.data_class(), ns(path)) is .Some(d) { Mac.length(d) } else { 0 }
     let _ = Mac.remove_file(files, ns(path), 0)
     Mac.release(png)
