@@ -6,7 +6,7 @@ Version 0.1.0, in use on one Mac since December 2026.
 
 On an Apple M2 with macOS 27.3, by `link.sh` and `run.sh --test`, all with hidden windows:
 
-- It links, signs and starts. Its messages to Apple's classes and the 88 C functions compared so far fit what macOS has.
+- It links, signs and starts. Its messages to Apple's classes and 101 C functions fit what macOS has.
 - The shortcut arrives, and waiting costs no processor time.
 - Whole screens, areas and windows of the real screen are captured, without clottr's own windows.
 - 12 kinds of marks, filled shapes, blurring only text, turning, cropping, a backdrop, an added capture and undo give the right picture pixel by pixel, read back by macOS from the clipboard. Python's zlib reads the PNGs as well.
