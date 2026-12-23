@@ -11,7 +11,8 @@ pub fn new_sheet(w: u64, h: u64) -> Option<Sheet> needs { Mac } {
     let at = Mac.map(0, size, 3, 0x1002, -1, 0)
     if at == 0 || at == std.u64.MAX { .None } else { .Some(Sheet { at, size, w, h }) }
 }
-pub fn drop_sheet(s: Sheet) needs { Mac } { let _ = Mac.unmap(s.at, s.size) }
+/// A sheet may begin inside of a page, which is then its own as well.
+pub fn drop_sheet(s: Sheet) needs { Mac } { let _ = Mac.unmap(s.at / PAGE * PAGE, s.size + s.at % PAGE) }
 
 @c_fn("clottr_unmap")
 pub fn unmap_image(_info: u64, at: u64, size: u64) { provide { Mac } { let _ = Mac.unmap(at, size) } }
@@ -26,8 +27,12 @@ pub fn image_of_sheet(s: Sheet) -> Option<Obj> needs { Mac } {
     image
 }
 
+/// The longest side that layers can show.
+pub const LONGEST: u64 = 16384
+
 /// Shared memory in sRGB that layers show without a copy. The caller owns it.
 pub fn new_surface(w: u64, h: u64) -> Option<Obj> needs { Mac, std.Unsafe } {
+    if w > LONGEST || h > LONGEST { return .None }
     let how = Mac.autorelease(Mac.new(Mac.dictionary_class()))
     let number = Mac.number_class()
     Mac.put(how, Mac.real_number(number, w.to_f64()), Mac.surface_w().read())

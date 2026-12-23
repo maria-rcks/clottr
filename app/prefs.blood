@@ -13,7 +13,7 @@ pub const MODIFIERS: u64 = SHIFT | CONTROL | OPTION | COMMAND
 pub struct Prefs {
     /// Where macOS keeps them.
     store: Obj
-    /// For area, window, screen, the same area again, reading text, colors and measuring.
+    /// For area, window, screen, the same area again, reading text, colors, measuring and scrolling.
     keys: Vec<Keys>
     copy: bool, preview: bool, editor: bool, save: bool, half: bool, shadow: bool, breaks: bool, keep: bool
     /// How colors are written: 0 HEX, 1 rgb(), 2 oklch().
@@ -54,7 +54,7 @@ pub fn load_prefs(store: Obj) -> Prefs needs { Mac, std.Unsafe } {
     let pictures = Mac.folders(19, 1, true)
     let folder = if Mac.count(pictures) > 0 { text_of(Mac.at(pictures, 0)) } else { "/tmp" }
     Prefs {
-        store, keys: [read_keys(store, 0), read_keys(store, 1), read_keys(store, 2), read_keys(store, 3), read_keys(store, 4), read_keys(store, 5), read_keys(store, 6)],
+        store, keys: [read_keys(store, 0), read_keys(store, 1), read_keys(store, 2), read_keys(store, 3), read_keys(store, 4), read_keys(store, 5), read_keys(store, 6), read_keys(store, 7)],
         copy: read(store, "copy", "1") == "1", preview: read(store, "preview", "1") == "1", editor: read(store, "editor", "0") == "1", save: read(store, "save", "0") == "1",
         half: read(store, "half", "0") == "1", shadow: read(store, "shadow", "1") == "1", breaks: read(store, "breaks", "1") == "1", keep: read(store, "keep", "0") == "1", notation: if read(store, "notation", "0") == "1" { 1 } else if read(store, "notation", "0") == "2" { 2 } else { 0 },
         format: if read(store, "format", "0") == "1" { 1 } else if read(store, "format", "0") == "2" { 2 } else { 0 },

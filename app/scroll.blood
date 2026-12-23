@@ -1,0 +1,96 @@
+/// A long picture of something that scrolls. The chosen area is photographed again and again while someone
+/// scrolls it by hand, and `core/scroll.blood` says which lines of each picture are new.
+namespace clottr
+
+/// The number of a `SHOT` note with a picture for this.
+pub const SCROLLED: u64 = 2 << 40
+/// Pixels a long picture may have in each direction from where it began: 400 MB.
+const MOST_PIXELS: u64 = 100_000_000
+/// How soon the next picture is asked for: at once while something moves, seldom when nothing did lately.
+const SOON: u64 = 1_000_000
+const LATER: u64 = 30_000_000
+const SELDOM: u64 = 120_000_000
+
+/// `map` is room for lines in both directions, and line 0 of the first picture lies `above` lines in.
+/// macOS gives memory only to the lines that are written.
+pub struct Scrolling {
+    screen: u64, area: core.Area, shot: Option<Ready>, map: u64, size: u64, above: i64
+    /// None until the first picture came, then one.
+    seam: Vec<core.Scroll>, lost: bool
+    /// When to ask for the next picture, or zero while one is on its way.
+    next: u64, moved: u64, begun: u64
+}
+
+@c_fn("clottr_lines")
+pub fn lines_at(px: [u32], w: u64, h: u64, row: u64, mut out: [u32]) { core.lines_into(px, core.Shape { w, h, row }, mut out) }
+
+/// The lines to take off at the top, and those at the end times 2^32.
+@c_fn("clottr_bounced")
+pub fn bounced_at(px: [u32], w: u64, h: u64, above: u64, below: u64) -> u64 {
+    let (a, b) = core.bounced(px, core.Shape { w, h, row: w }, above, below)
+    a | b << 32
+}
+
+/// Gets ready for `area` of a display, in its pixels. Without `r`, pictures come from elsewhere.
+pub fn new_scrolling(r: Option<Ready>, screen: u64, area: core.Area, scale: f64) -> Option<Scrolling> needs { Mac, std.Unsafe } {
+    let w = area.w.to_u64()
+    let above = MOST_PIXELS / w
+    let size = paged((2 * above + area.h.to_u64()) * w * 4)
+    let map = Mac.map(0, size, 3, 0x1002, -1, 0)
+    if map == 0 || map == std.u64.MAX { return .None }
+    let shot: Option<Ready> = .None
+    if r is .Some(r) {
+        let config = new_config(w, area.h.to_u64())
+        Mac.set_part(config, Rect { x: area.x.to_f64() / scale, y: area.y.to_f64() / scale, w: area.w.to_f64() / scale, h: area.h.to_f64() / scale })
+        shot = .Some(Ready { config, ..r })
+    }
+    let now = std.perf.now_ns()
+    .Some(Scrolling { screen, area, shot, map, size, above: above.to_i64(), seam: [], lost: false, next: now, moved: now, begun: now })
+}
+
+/// Takes in one picture. Gives back whether there is room for more.
+pub fn take_in(mut s: Scrolling, p: Picture) -> bool needs { Mac, std.Unsafe } {
+    let now = std.perf.now_ns()
+    s.next = now + if now - s.moved > 2_000_000_000 { SELDOM } else { LATER }
+    if p.width != s.area.w.to_u64() || p.height != s.area.h.to_u64() { return true }
+    let _ = Mac.lock(p.surface, 1, 0)
+    defer { let _ = Mac.unlock(p.surface, 1, 0) }
+    let lines: Vec<u32> = Vec.filled(p.height * core.PIECES, 0)
+    Mac.lines(Mac.base(p.surface), surface_count(p.surface), p.width, p.height, p.row / 4, mut lines)
+    let h = s.area.h
+    let from: i64 = 0
+    let to: i64 = 0
+    let at: i64 = 0
+    if s.seam.len() == 0 { s.seam.push(core.Scroll.new(lines)); to = h } else {
+        let step = s.seam[0].next(lines)
+        s.lost = step == .Lost
+        at = s.seam[0].at
+        match step { .Down { n } => { from = h - n; to = h }, .Up { n } => to = n, _ => {} }
+        if step != .Same && step != .Lost { s.moved = now; s.next = now + SOON }
+    }
+    let line = p.width * 4
+    for y in from..to { let _ = Mac.copy_bytes(s.map + (s.above + at + y).to_u64() * line, Mac.base(p.surface) + y.to_u64() * p.row, line) }
+    // The next picture may reach further by as much as it is high.
+    at - h > -s.above && at + h < s.above
+}
+
+pub fn long_of(s: Scrolling) -> i64 { if s.seam.len() > 0 { s.seam[0].long() } else { s.area.h } }
+
+/// The long picture without what only bounced into sight. All other memory goes back to macOS at once.
+pub fn end_scrolling(move s: Scrolling, wanted: bool) -> Option<Sheet> needs { Mac, std.Unsafe } {
+    if s.shot is .Some(r) { Mac.release(r.config) }
+    if !wanted || s.seam.len() == 0 { let _ = Mac.unmap(s.map, s.size); return .None }
+    let m = s.seam[0]
+    let w = s.area.w.to_u64()
+    let h = m.long().to_u64()
+    let at = s.map + (s.above + m.low).to_u64() * w * 4
+    let off = Mac.bounced(at, w * h, w, h, (m.rest_low - m.low).to_u64(), (m.high - m.rest_high).to_u64())
+    let above = off & 0xffff_ffff
+    let h = h - above - (off >> 32)
+    let at = at + above * w * 4
+    let first = at / PAGE * PAGE
+    let end = paged(at + w * h * 4)
+    if first > s.map { let _ = Mac.unmap(s.map, first - s.map) }
+    if end < s.map + s.size { let _ = Mac.unmap(end, s.map + s.size - end) }
+    .Some(Sheet { at, size: end - at, w, h })
+}

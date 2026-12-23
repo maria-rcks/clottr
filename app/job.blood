@@ -39,13 +39,13 @@ pub fn start_job(p: Picture, area: Spot, window: bool, reach: u64, scale: u64, c
     job
 }
 
-/// Copies an edited picture the same way, and takes the sheet over.
-pub fn start_edited(f: Sheet, alpha: bool, scale: u64, mail: u64, board: Obj, hand: Obj, released: u64) -> u64 needs { Mac, std.Unsafe } {
+/// Copies an edited or long picture the same way, and takes the sheet over.
+pub fn start_edited(f: Sheet, alpha: bool, scale: u64, copy: bool, small_size: u64, mail: u64, board: Obj, hand: Obj, released: u64) -> u64 needs { Mac, std.Unsafe } {
     let job = Mac.calloc(1, std.mem.size_of<Job>())
-    let claim = claim_board(job, board, hand)
+    let claim: i64 = if copy { claim_board(job, board, hand) } else { -1 }
     at(job).write(Job {
         sample: Obj { raw: 0 }, surface: Obj { raw: 0 }, area: Spot { x: 0, y: 0, w: f.w.to_i64(), h: f.h.to_i64() }, sheet: f.at, sheet_size: f.size, w: f.w, h: f.h,
-        window: if alpha { 1 } else { 0 }, reach: 0, scale, mail, board, claim, done: Mac.semaphore(0), data: 0, small: 0, small_size: 0,
+        window: if alpha { 1 } else { 0 }, reach: 0, scale, mail, board, claim, done: Mac.semaphore(0), data: 0, small: 0, small_size,
         released, claimed: std.perf.now_ns(), packed: 0, ready: 0,
     })
     Mac.run_on(Mac.work_queue(33, 0), job, Mac.on_encode())
@@ -174,12 +174,17 @@ pub fn encode_job(job: u64) {
         } else {
             let f = Sheet { at: j.sheet, size: j.sheet_size, w: j.w, h: j.h }
             j.data = png_of_sheet(f, j.window == 1, j.scale)
+            // Of a long picture the preview shows the beginning. All of it would be a thread.
+            if j.small_size > 0 && f.h > f.w * 2 {
+                let top = Obj { raw: png_of_sheet(Sheet { h: f.w * 2, ..f }, false, j.scale) }
+                if top.raw != 0 { if shrunk(top, j.small_size) is .Some(small) { j.small = small.raw }; Mac.release(top) }
+            }
             drop_sheet(f)
         }
         j.packed = std.perf.now_ns()
         at(job).write(j)
         let _ = Mac.signal(j.done)
-        if j.small_size > 0 && j.data != 0 {
+        if j.small_size > 0 && j.data != 0 && j.small == 0 {
             if shrunk(Obj { raw: j.data }, j.small_size) is .Some(small) { j.small = small.raw }
             at(job).write(j)
         }

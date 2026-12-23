@@ -9,7 +9,7 @@ floating point, v nothing, and from A on a structure, one letter for every 8 byt
 header wants an address is a fault, unless app/sys.blood says that it is one."""
 import re, subprocess, sys, tempfile
 
-UNIX = 'calloc free getpid mmap munmap localtime_r time dlopen _exit sleep'.split()
+UNIX = 'calloc free getpid mmap munmap localtime_r time dlopen _exit sleep memcpy'.split()
 STRUCTS = {'Rect': 32, 'Spot2': 16, 'HotKeyId': 8}
 KINDS = {'f64': 'd', 'f32': 'f', 'bool': '1', 'u8': '1', 'i16': '2', 'u16': '2', 'i32': '4', 'u32': '4', 'i64': '8', 'u64': '8', '': 'v'}
 
@@ -42,7 +42,7 @@ def declared(name):
         yield symbol, shape
 
 APPLE = ''.join(f'#import <{h}>\n' for h in '''AppKit/AppKit.h Carbon/Carbon.h CoreGraphics/CoreGraphics.h CoreMedia/CoreMedia.h CoreText/CoreText.h
-    CoreVideo/CoreVideo.h ImageIO/ImageIO.h IOSurface/IOSurface.h VideoToolbox/VideoToolbox.h objc/runtime.h objc/message.h libproc.h'''.split())
+    CoreVideo/CoreVideo.h ImageIO/ImageIO.h IOSurface/IOSurface.h VideoToolbox/VideoToolbox.h sys/sysctl.h objc/runtime.h objc/message.h libproc.h'''.split())
 EVERY = '#include <stdlib.h>\n#include <stdio.h>\n#include <string.h>\n#include <time.h>\n#include <unistd.h>\n#include <dlfcn.h>\n#include <sys/mman.h>\n'
 # The two that Apple's headers leave out, as its open source has them.
 EXTRA = 'extern "C" void *objc_autoreleasePoolPush(void);\nextern "C" void objc_autoreleasePoolPop(void *);\n'

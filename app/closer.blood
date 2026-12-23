@@ -3,7 +3,7 @@ namespace clottr
 
 /// What a selection is for. Everything but `Picture` is one capture long.
 @derive(Copy, Eq)
-pub enum Aim { Picture, Text, Color, Measure, Pin }
+pub enum Aim { Picture, Text, Color, Measure, Pin, Scroll }
 
 /// 0 the pixel itself, 1 the average around it, 2 the color of text there.
 @c_fn("clottr_tint")

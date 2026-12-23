@@ -65,7 +65,7 @@ priv fn pasted(a: App, w: u64, h: u64) -> bool needs { Mac, std.Unsafe, objc.Blo
 }
 
 /// The parts of `--test`. Each runs under a guard of its own, so one exception doesn't end the test.
-const STEPS: [str; 13] = ["start", "shortcut", "waiting", "clipboard", "a newer copy", "preview", "editor", "earlier captures", "looking closer", "memory afterwards", "settings", "screen", "reading"]
+const STEPS: [str; 14] = ["start", "shortcut", "waiting", "clipboard", "a newer copy", "preview", "editor", "earlier captures", "looking closer", "scrolling", "memory afterwards", "settings", "screen", "reading"]
 
 @repr(C) @derive(Copy)
 pub struct Step { which: u64, app: u64, board: Obj, failed: u64 }
@@ -635,6 +635,66 @@ priv fn check_closer(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, 
     failed
 }
 
+/// A page of 9,000 lines with a header, seen from line `at` on.
+priv fn page_ink(x: u64, y: u64) -> u32 {
+    let line = y / 26
+    if line % 30 > 25 || y % 26 > 15 { return 0xffff_ffff }
+    let n = (line * 7919 + x / 7 * 104729 + y % 26 / 4 * 31) * 2654435761 % 4294967296
+    n = (n ^ (n >> 15)) * 2246822519 % 4294967296
+    if n >> 30 == 0 { 0xff20_2024 } else { 0xffff_ffff }
+}
+priv fn header_ink(x: u64, y: u64) -> u32 { if (x / 9 + y / 7) % 3 == 0 { 0xffe5_1732 } else { 0xff1c_1c1e } }
+
+/// Scrolls a made-up page as someone would, and compares the long picture on the clipboard with it.
+priv fn check_scrolling(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, objc.BlockRuntime } {
+    let pool = Mac.pool_push()
+    defer Mac.pool_pop(pool)
+    let before = memory_now()
+    let w: u64 = 1200
+    let h: u64 = 1000
+    let head: u64 = 90
+    a.prefs.copy = true
+    begin_scroll(mut a, 0, core.Area { x: 100, y: 100, w: 1200, h: 1000 })
+    if a.scrolling.len() != 1 { return say(false, "room for a long picture") }
+    let times: Vec<u64> = []
+    let at: u64 = 400
+    let far: u64 = 0
+    for i in 0u64..46 {
+        // Down in uneven steps, with a rest, a jump that is too far, and a way back up beyond the start.
+        if i < 26 { at += 37 + i * 61 % 270 } else if i > 26 { at -= if at > 330 { 330 } else { at } }
+        if i == 10 { at -= 37 + i * 61 % 270 }
+        let top = if i == 15 { 7000 } else { at }
+        if at > far { far = at }
+        let .Some(p) = made_up(w, h) else { return say(false, "picture in shared memory") }
+        let _ = Mac.lock(p.surface, 0, 0)
+        let px = std.ffi.MutPtr.from_raw<u32>(Mac.base(p.surface))
+        for y in 0..h { for x in 0..w { px.write_at(y * (p.row / 4) + x, if y < head { header_ink(x, y) } else { page_ink(x, top + y) }) } }
+        let _ = Mac.unlock(p.surface, 0, 0)
+        let from = std.perf.now_ns()
+        scrolled_on(mut a, p)
+        times.push(std.perf.now_ns() - from)
+        drop_picture(p)
+        // The one that was too far off comes again from nearby.
+        if i == 15 { if !a.scrolling[0].lost { let _ = say(false, "a jump wasn't noticed") } }
+    }
+    tell("one picture taken in: ${spread(mut times)}")
+    let long = long_of(a.scrolling[0]).to_u64()
+    let from = std.perf.now_ns()
+    finish_scroll(mut a, true)
+    let done = await_job(mut a)
+    let took = if done is .Some(j) { j.ready - from } else { 0 }
+    drop_previews(mut a)
+    let .Some(want) = new_sheet(w, far + h) else { return say(false, "memory for the page") }
+    let px = std.ffi.MutPtr.from_raw<u32>(want.at)
+    for y in 0..far + h { for x in 0..w { px.write_at(y * w + x, if y < head { header_ink(x, y) } else { page_ink(x, y) }) } }
+    let wrong: Option<str> = match Mac.data_for(a.board, ns("public.png")) { .Some(png) => first_wrong(png, want), .None => .Some("nothing to paste") }
+    drop_sheet(want)
+    let failed = say(wrong is .None && long == far + h, "a long picture of $w x $long, ready to paste ${ms(took)} after the end: ${wrong ?? "pixel by pixel"}")
+    rest(mut a, 1_000_000_000)
+    let after = memory_now()
+    failed + say(after <= before + 3_000_000, "${mb(before)} MB before scrolling, ${mb(after)} MB after, at most 3 MB more")
+}
+
 priv fn check_memory(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, objc.BlockRuntime } {
     rest(mut a, 1_500_000_000)
     let left = memory_now()
@@ -731,9 +791,10 @@ pub fn run_step(ctx: Option<std.ffi.Ptr<u8>>) {
             6 => check_editor(mut a)
             7 => check_earlier(mut a)
             8 => check_closer(mut a)
-            9 => check_memory(mut a)
-            10 => check_settings(mut a)
-            11 => check_screen(mut a)
+            9 => check_scrolling(mut a)
+            10 => check_memory(mut a)
+            11 => check_settings(mut a)
+            12 => check_screen(mut a)
             _ => { let bad = check_reading(mut a); drop_keys(mut a); bad }
         }
         at.write(Step { app: std.hot.box_new<App>(move a), failed: s.failed + failed, ..s })

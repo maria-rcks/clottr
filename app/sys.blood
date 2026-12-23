@@ -66,6 +66,7 @@ pub shareable extern service Mac {
     @objc("initWithDisplay:excludingApplications:exceptingWindows:") fn init_filter(f: Obj, display: Obj, apps: Obj, windows: Obj) -> Obj // -SCContentFilter
     @objc("pointPixelScale") fn pixel_scale(f: Obj) -> f32 // -SCContentFilter
     @objc("setWidth:") fn set_width(c: Obj, w: u64) // -SCStreamConfiguration
+    @objc("setSourceRect:") fn set_part(c: Obj, move r: Rect) // -SCStreamConfiguration
     @objc("setHeight:") fn set_height(c: Obj, h: u64) // -SCStreamConfiguration
     @objc("setShowsCursor:") fn set_shows_cursor(c: Obj, on: bool) // -SCStreamConfiguration
     @objc("setPixelFormat:") fn set_pixel_format(c: Obj, format: u32) // -SCStreamConfiguration
@@ -189,6 +190,11 @@ pub shareable extern service Mac {
     fn ground(px: u64, count: u64, w: u64, h: u64, b: Ground, room: u64, room_n: u64, out: u64, out_n: u64) = "clottr_ground"
     fn half(px: u64, count: u64, w: u64, h: u64, out: u64, out_n: u64) = "clottr_half"
     fn turn(px: u64, count: u64, w: u64, h: u64, row: u64, out: u64, out_n: u64, out_row: u64) = "clottr_turn"
+    fn lines(px: u64, count: u64, w: u64, h: u64, row: u64, @ptr mut out: [u32]) = "clottr_lines"
+    fn bounced(px: u64, count: u64, w: u64, h: u64, above: u64, below: u64) -> u64 = "clottr_bounced"
+    @c_symbol("clottr_lines") fn keep_lines() -> std.ffi.CFn<fn([u32], u64, u64, u64, mut [u32]) -> ()>
+    @c_symbol("clottr_bounced") fn keep_bounced() -> std.ffi.CFn<fn([u32], u64, u64, u64, u64) -> u64>
+    fn copy_bytes(to: u64, from: u64, size: u64) -> u64 = "memcpy" // address: to from result
     fn tint(px: u64, count: u64, w: u64, h: u64, row: u64, x: i64, y: i64, how: u64) -> u32 = "clottr_tint"
     fn stretch(px: u64, count: u64, w: u64, h: u64, row: u64, x: i64, y: i64, mut out: Spot) = "clottr_stretch"
     @c_symbol("clottr_tint") fn keep_tint() -> std.ffi.CFn<fn([u32], u64, u64, u64, i64, i64, u64) -> u32>

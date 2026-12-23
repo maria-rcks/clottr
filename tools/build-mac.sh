@@ -23,7 +23,7 @@ compile() {
   if [ "$(clang -dumpversion | cut -d. -f1)" -lt 19 ]; then sed -i 's/@llvm\.eh\.typeid\.for\.p0(/@llvm.eh.typeid.for(/g' "$w/$2-ir"/*.ll; fi
   # Files with code that runs for every pixel are made fast, all others small.
   small=$(printf %s "$f" | sed 's/-O3/-Oz/')
-  hot='^define .*blood\$core_core\.(pack|filter_line|draw|painted_into|blur|framed_into)[$_]'
+  hot='^define .*blood\$core_core\.(pack|filter_line|draw|painted_into|blur|framed_into|lines_into)[$_]'
   for l in "$w/$2-ir"/*.ll; do
     if grep -qE "$hot" "$l"; then echo "$f -c $l"; else echo "$small -c $l"; fi
   done | xargs -P "$(nproc)" -L 1 sh -c 'for l; do :; done; clang "$@" -o "$0/$(basename "$l" .ll).o"' "$out/$2"

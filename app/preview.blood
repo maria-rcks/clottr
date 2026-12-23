@@ -14,6 +14,8 @@ pub fn as_rect(a: core.Area) -> Rect { Rect { x: a.x.to_f64(), y: a.y.to_f64(), 
 /// Takes over `png` and `small`. `free` is the part of the screen without menu bar and Dock, `scale` its pixels per point.
 pub fn open_preview(cls: Obj, png: Obj, small: Obj, free: Rect, scale: f64, quiet: bool) -> Preview needs { Mac, std.Unsafe } {
     let (w, h) = png_size(png)
+    // Of a long picture only the beginning is shown.
+    if h > w * 2 && Mac.image_height(small) <= Mac.image_width(small) * 2 + 2 { h = w * 2 }
     let place = core.preview((w.to_f64() / scale).to_i64(), (h.to_f64() / scale).to_i64(), core.Area { x: 0, y: 0, w: free.w.to_i64(), h: free.h.to_i64() })
     let a = place.panel
     let (panel, root) = new_panel(cls, Rect { x: free.x + a.x.to_f64(), y: free.y + free.h - a.bottom().to_f64(), w: a.w.to_f64(), h: a.h.to_f64() }, 25)
