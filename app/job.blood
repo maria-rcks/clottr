@@ -166,6 +166,9 @@ pub fn encoded(job: u64) {
     }
 }
 
+/// Hands free memory back to macOS, whose allocator otherwise keeps large blocks for the next time.
+pub fn tidy() { let _ = std.mem.trim_heap() }
+
 /// Ends a job. The PNG goes to the caller, who releases it.
 pub fn end_job(job: u64, hand: Obj) -> Job needs { Mac, std.Unsafe } {
     let j = at(job).read()

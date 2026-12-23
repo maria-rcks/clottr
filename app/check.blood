@@ -2,8 +2,6 @@
 namespace clottr
 
 const MOST_MEMORY: u64 = 25_000_000
-/// Processor time in three seconds of waiting.
-const MOST_WAITING: u64 = 1_000_000
 
 priv fn say(ok: bool, text: str) -> u64 needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln("${if ok { "ok  " } else { "FAIL" }}  $text")
@@ -23,13 +21,13 @@ priv fn spread(mut times: Vec<u64>) -> str {
     "middle ${ms(times[times.len() / 2])}, best ${ms(times[0])}, worst ${ms(times[times.len() - 1])}"
 }
 
-/// Memory as Activity Monitor counts it, processor time in ns, and how often the process woke up.
-priv fn usage() -> (u64, u64, u64) needs { Mac } {
+/// Memory as Activity Monitor counts it.
+priv fn memory_now() -> u64 needs { Mac } {
     let words: Vec<u64> = Vec.filled(64, 0)
     let _ = Mac.usage(Mac.pid(), 4, mut words)
-    // Times come in ticks of a 24 MHz clock.
-    (words[9], (words[2] + words[3]) * 125 / 3, words[4] + words[5])
+    words[9]
 }
+priv fn mb(bytes: u64) -> str { "${bytes / 1_000_000}.${bytes / 100_000 % 10}" }
 
 /// A made-up screen in shared memory, so that everything after the capture runs without permission.
 priv fn made_up(w: u64, h: u64) -> Option<Picture> needs { Mac, std.Unsafe } {
@@ -82,12 +80,8 @@ priv fn check_shortcut(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe
 priv fn check_waiting(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, objc.BlockRuntime } {
     let settle = std.perf.now_ns() + 500_000_000
     while std.perf.now_ns() < settle { turn(mut a, settle) }
-    let (memory, used, woken) = usage()
-    let rest = std.perf.now_ns() + 3_000_000_000
-    while std.perf.now_ns() < rest { turn(mut a, rest) }
-    let (_m, used_after, woken_after) = usage()
-    say(memory <= MOST_MEMORY, "waiting takes ${memory / 100_000 / 10}.${memory / 100_000 % 10} MB, at most ${MOST_MEMORY / 1_000_000}")
-        + say(used_after - used <= MOST_WAITING, "3 s of waiting took ${(used_after - used) / 1000} us of processor time, at most ${MOST_WAITING / 1000}, and ${woken_after - woken} wake-ups")
+    let memory = memory_now()
+    say(memory <= MOST_MEMORY, "waiting takes ${mb(memory)} MB, at most ${MOST_MEMORY / 1_000_000}")
 }
 
 priv fn check_clipboard(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, objc.BlockRuntime } {
@@ -191,10 +185,25 @@ priv fn check_screen(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, 
 }
 
 priv fn check_memory(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, objc.BlockRuntime } {
-    let end = std.perf.now_ns() + 1_000_000_000
+    let end = std.perf.now_ns() + 1_500_000_000
     while std.perf.now_ns() < end { turn(mut a, end) }
-    let (left, _u, _w) = usage()
-    say(left <= MOST_MEMORY, "after all pictures ${left / 100_000 / 10}.${left / 100_000 % 10} MB are left, at most ${MOST_MEMORY / 1_000_000}")
+    let left = memory_now()
+    let failed = say(left <= MOST_MEMORY, "after all pictures ${mb(left)} MB are left, at most ${MOST_MEMORY / 1_000_000}")
+    // run.sh reads this line and lets macOS say what they are.
+    std.sys.Stdio.eprintln("      holding still as process ${Mac.pid()}")
+    let look = std.perf.now_ns() + 2_500_000_000
+    while std.perf.now_ns() < look { turn(mut a, look) }
+    failed
+}
+
+/// The real app with its menu bar icon, for run.sh to measure. Asks for nothing and ends by itself.
+priv fn wait_idle() -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, objc.BlockRuntime } {
+    let a = start(false, Mac.general_board(Mac.board_class()))
+    std.sys.Stdio.eprintln("idle as process ${Mac.pid()}")
+    let end = std.perf.now_ns() + 16_000_000_000
+    while std.perf.now_ns() < end { turn(mut a, end) }
+    drop_keys(mut a)
+    0
 }
 
 /// Runs one step. An exception leaves it at once, and `app` empty.
@@ -298,6 +307,7 @@ priv fn show() -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, objc.BlockRuntime 
 pub fn check(mode: str) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, objc.BlockRuntime, objc.TryRuntime, objc.Runtime } {
     match mode {
         "--test" => self_test()
+        "--idle" => wait_idle()
         "--show" => show()
         "--permission" => say(Mac.may_capture(), "screen recording permission")
         "--ask" => say(Mac.ask_capture(), "screen recording permission, after asking")

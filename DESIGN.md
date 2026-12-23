@@ -54,9 +54,9 @@ These fail the build or the test. Raising one is a decision, not a fix.
 |---|---|---|
 | App on disk, with everything in it | 600,000 bytes | `build-mac.sh`, `link.sh` |
 | Memory while waiting, hidden overlay included, and again after 30 pictures | 25 MB | `run.sh --test` |
-| Processor in 3 seconds of waiting | 1 ms | `run.sh --test` |
+| Processor in 10 seconds of waiting, seen from outside | nothing | `run.sh --test` |
 
-There is no timer unless a delayed capture or the preview needs one. The picture of the screen leaves memory when its PNG is made, the PNG when the preview closes.
+There is no timer unless a delayed capture or the preview needs one, and one look back 0.7 seconds after the last work, which hands free memory to macOS. The picture of the screen leaves memory when its PNG is made, the PNG when the preview closes.
 
 ## Speed
 

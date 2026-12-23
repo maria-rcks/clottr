@@ -35,7 +35,7 @@ pub struct App {
     wanted: u64, asked: u64, last: Option<(u64, core.Area)>
     /// None or one of each.
     previews: Vec<Preview>, settings: Vec<Settings>
-    timer: u64, quiet: bool, jobs: u64, finished: Option<Job>
+    timer: u64, tidy_at: u64, quiet: bool, jobs: u64, finished: Option<Job>
 }
 
 const NO_PICK: Pick = Pick {
@@ -54,7 +54,7 @@ pub fn start(quiet: bool, board: Obj) -> App needs { Mac, std.Unsafe, objc.Block
     let a = App {
         app, hand, mail, board, panel_class: make_panel_class(), item: Obj { raw: 0 },
         prefs: load_prefs(), hotkeys: [], screens: [], picking: false, pick: NO_PICK, found: [],
-        wanted: 0, asked: 0, last: .None, previews: [], settings: [], timer: 0, quiet, jobs: 0, finished: .None,
+        wanted: 0, asked: 0, last: .None, previews: [], settings: [], timer: 0, tidy_at: 0, quiet, jobs: 0, finished: .None,
     }
     Mac.observe(Mac.center(Mac.center_class()), hand, Mac.sel(c"screens:"), ns("NSApplicationDidChangeScreenParametersNotification"), 0)
     if !quiet {
@@ -248,6 +248,7 @@ priv fn fitted(p: Picture, area: core.Area, reach: i64) -> core.Area needs { Mac
 /// Hides the panels and lets go of every picture that nobody took.
 pub fn end_pick(mut a: App) needs { Mac } {
     a.picking = false
+    tidy_soon(mut a)
     a.found.clear()
     at_once() { for s in a.screens { thaw(s.overlay) } }
     for i in 0..a.screens.len() {
@@ -319,10 +320,14 @@ priv fn shot_came(mut a: App, shot: Shot) needs { Mac, std.Unsafe, objc.BlockRun
     drop_picture(p)
 }
 
+/// A moment after the last work, not during it.
+priv fn tidy_soon(mut a: App) { a.tidy_at = std.perf.now_ns() + 700_000_000 }
+
 /// The PNG is on the clipboard. Saves and shows it as the settings say.
 priv fn job_done(mut a: App, job: u64) needs { Mac, std.Unsafe } {
     let j = end_job(job, a.hand)
     a.jobs -= 1
+    tidy_soon(mut a)
     a.finished = .Some(j)
     if j.data == 0 { return }
     let png = Obj { raw: j.data }
@@ -340,13 +345,14 @@ priv fn job_done(mut a: App, job: u64) needs { Mac, std.Unsafe } {
     Mac.release(png)
 }
 
-pub fn drop_previews(mut a: App) needs { Mac } { while a.previews.len() > 0 { let p = a.previews.pop() catch { std.NotFound {} => { return } }; close_preview(move p) } }
+pub fn drop_previews(mut a: App) needs { Mac } { while a.previews.len() > 0 { let p = a.previews.pop() catch { std.NotFound {} => { return } }; close_preview(move p); tidy_soon(mut a) } }
 
 pub fn drop_settings(mut a: App) needs { Mac, std.Unsafe } {
     while a.settings.len() > 0 {
         let s = a.settings.pop() catch { std.NotFound {} => { return } }
         read_name(s, mut a.prefs)
         close_settings(move s)
+        tidy_soon(mut a)
         take_keys(mut a)
     }
 }
@@ -518,6 +524,7 @@ pub fn turn(mut a: App, until: u64) needs { Mac, std.Unsafe, objc.BlockRuntime }
     let wake = until
     if a.timer != 0 && (wake == 0 || a.timer < wake) { wake = a.timer }
     if a.previews.len() > 0 && !a.previews[0].hover && !a.quiet && (wake == 0 || a.previews[0].until < wake) { wake = a.previews[0].until }
+    if a.tidy_at != 0 && (wake == 0 || a.tidy_at < wake) { wake = a.tidy_at }
     let now = std.perf.now_ns()
     let date = if wake == 0 { Mac.never(Mac.date_class()) } else { Mac.soon(Mac.date_class(), if wake > now { (wake - now).to_f64() / 1000000000.0 } else { 0.0 }) }
     if Mac.next_event(a.app, std.u64.MAX, date, ns("kCFRunLoopDefaultMode"), true) is .Some(e) {
@@ -542,5 +549,6 @@ pub fn turn(mut a: App, until: u64) needs { Mac, std.Unsafe, objc.BlockRuntime }
     let after = std.perf.now_ns()
     if a.timer != 0 && after >= a.timer { a.timer = 0; shoot_now(mut a, 1) }
     if a.previews.len() > 0 && !a.quiet && !a.previews[0].hover && after >= a.previews[0].until { drop_previews(mut a) }
+    if a.tidy_at != 0 && after >= a.tidy_at { a.tidy_at = 0; tidy() }
     if a.settings.len() > 0 && !a.quiet && !Mac.is_visible(a.settings[0].window) { drop_settings(mut a) }
 }
