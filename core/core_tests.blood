@@ -94,16 +94,30 @@ test "every pixel comes back from the PNG" {
     }
 }
 
-test "code lengths fit their limit even for lopsided counts" {
-    let counts: Vec<u32> = []
-    let a: u32 = 1
-    let b: u32 = 1
-    for _i in 0..30 { counts.push(a); let c = a + b; a = b; b = c }
-    for limit in [7u8, 15u8] {
-        let lengths: Vec<u8> = Vec.filled(30, 0)
+/// Something like chance, but the same in every run.
+@overflow(wrap)
+priv fn stir(mut seed: u32) -> u32 { seed = seed * 1664525 + 1013904223; seed ^ (seed >> 13) }
+
+test "code lengths keep their limit and leave no end unused, as zlib demands" {
+    let seed: u32 = 5
+    for round in 0u64..3000 {
+        let n = if round == 0 { 30u64 } else { 2 + stir(mut seed).to_u64() % 285 }
+        let limit: u8 = if n <= 19 { 7 } else { 15 }
+        let counts: Vec<u32> = []
+        let a: u32 = 1
+        let b: u32 = 1
+        for _i in 0..n {
+            // Now and then growing like Fibonacci's numbers, which makes the longest codes there are.
+            if round % 3 == 0 && a < 100_000_000 { counts.push(a); let c = a + b; a = b; b = c }
+            else { let r = stir(mut seed); counts.push(if r % 4 == 0 { 0 } else { r >> (r % 31) }) }
+        }
+        let used: u64 = 0
+        for c in counts { if c > 0 { used += 1 } }
+        if used < 2 { continue }
+        let lengths: Vec<u8> = Vec.filled(n, 0)
         lengths_for(counts, limit, mut lengths)
         let taken: u64 = 0
-        for l in lengths { assert l > 0 && l <= limit; taken += 32768u64 >> l.to_u64() }
-        assert taken <= 32768
+        for i in 0..n { assert (counts[i] > 0) == (lengths[i] > 0) && lengths[i] <= limit; if lengths[i] > 0 { taken += 32768u64 >> lengths[i].to_u64() } }
+        assert taken == 32768
     }
 }

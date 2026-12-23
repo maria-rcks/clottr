@@ -78,20 +78,21 @@ pub const SET_SCREEN: u64 = 2
 pub const SET_AGAIN: u64 = 3
 pub const SET_COPY: u64 = 4
 pub const SET_PREVIEW: u64 = 5
-pub const SET_SAVE: u64 = 6
-pub const SET_FOLDER: u64 = 7
-pub const SET_NAME: u64 = 8
-pub const SET_FORMAT: u64 = 9
-pub const SET_HALF: u64 = 10
-pub const SET_SHADOW: u64 = 11
-pub const SET_LOGIN: u64 = 12
+pub const SET_EDITOR: u64 = 6
+pub const SET_SAVE: u64 = 7
+pub const SET_FOLDER: u64 = 8
+pub const SET_NAME: u64 = 9
+pub const SET_FORMAT: u64 = 10
+pub const SET_HALF: u64 = 11
+pub const SET_SHADOW: u64 = 12
+pub const SET_LOGIN: u64 = 13
 
 pub fn settings() -> Vec<Line> {
     let out: Vec<Line> = []
     let y: i64 = 20
-    let rows: [(str, Control, str, i64); 13] = [
+    let rows: [(str, Control, str, i64); 14] = [
         ("Area", .Keys, "⇧⌘S", 0), ("Window", .Keys, "", 0), ("Screen", .Keys, "", 0), ("Same area", .Keys, "", 0),
-        ("After capture", .Check, "Copy", 14), ("", .Check, "Show preview", 0), ("", .Check, "Save", 0),
+        ("After capture", .Check, "Copy", 14), ("", .Check, "Show preview", 0), ("", .Check, "Open editor", 0), ("", .Check, "Save", 0),
         ("Folder", .Folder, "Pictures", 14), ("Name", .Text, DEFAULT_PATTERN, 0), ("Format", .Choice, "PNG", 0), ("", .Check, "Half size", 0),
         ("Windows", .Check, "With shadow", 14), ("Login", .Check, "Open clottr", 0),
     ]
@@ -119,21 +120,39 @@ pub struct ToolLook { pub tool: Tool, pub sign: str, pub key: str, pub name: str
 
 pub fn tools() -> Vec<ToolLook> {
     [
-        ToolLook { tool: .Select, sign: "cursorarrow", key: "v", name: "Select" },
-        ToolLook { tool: .Crop, sign: "crop", key: "c", name: "Crop" },
-        ToolLook { tool: .Draw(.Arrow), sign: "arrow.up.right", key: "a", name: "Arrow" },
-        ToolLook { tool: .Draw(.Line), sign: "line.diagonal", key: "l", name: "Line" },
-        ToolLook { tool: .Draw(.Box), sign: "rectangle", key: "r", name: "Box" },
-        ToolLook { tool: .Draw(.Circle), sign: "circle", key: "o", name: "Circle" },
-        ToolLook { tool: .Draw(.Pen), sign: "scribble", key: "p", name: "Pen" },
-        ToolLook { tool: .Draw(.Marker), sign: "highlighter", key: "h", name: "Marker" },
-        ToolLook { tool: .Draw(.Text), sign: "textformat", key: "t", name: "Text" },
-        ToolLook { tool: .Draw(.Step), sign: "1.circle", key: "n", name: "Step" },
-        ToolLook { tool: .Draw(.Blur), sign: "drop.halffull", key: "b", name: "Blur" },
-        ToolLook { tool: .Draw(.Pixelate), sign: "squareshape.split.3x3", key: "x", name: "Pixelate" },
-        ToolLook { tool: .Draw(.Erase), sign: "eraser", key: "e", name: "Erase" },
-        ToolLook { tool: .Draw(.Spotlight), sign: "sun.max", key: "s", name: "Spotlight" },
+        ToolLook { tool: .Select, sign: SIGN_SELECT, key: "v", name: "Select" },
+        ToolLook { tool: .Crop, sign: SIGN_CROP, key: "c", name: "Crop" },
+        ToolLook { tool: .Draw(.Arrow), sign: SIGN_ARROW, key: "a", name: "Arrow" },
+        ToolLook { tool: .Draw(.Line), sign: SIGN_LINE_TOOL, key: "l", name: "Line" },
+        ToolLook { tool: .Draw(.Box), sign: SIGN_BOX, key: "r", name: "Box" },
+        ToolLook { tool: .Draw(.Circle), sign: SIGN_CIRCLE, key: "o", name: "Circle" },
+        ToolLook { tool: .Draw(.Pen), sign: SIGN_PEN, key: "p", name: "Pen" },
+        ToolLook { tool: .Draw(.Marker), sign: SIGN_MARKER, key: "h", name: "Marker" },
+        ToolLook { tool: .Draw(.Text), sign: SIGN_TEXT, key: "t", name: "Text" },
+        ToolLook { tool: .Draw(.Step), sign: SIGN_STEP, key: "n", name: "Step" },
+        ToolLook { tool: .Draw(.Blur), sign: SIGN_BLUR, key: "b", name: "Blur" },
+        ToolLook { tool: .Draw(.Pixelate), sign: SIGN_PIXELATE, key: "x", name: "Pixelate" },
+        ToolLook { tool: .Draw(.Erase), sign: SIGN_ERASE, key: "e", name: "Erase" },
+        ToolLook { tool: .Draw(.Spotlight), sign: SIGN_SPOTLIGHT, key: "s", name: "Spotlight" },
     ]
+}
+
+/// The places in the bar, each with the numbers of its tools. The first one shows, and the others come
+/// out when the mouse button stays down.
+pub fn slots() -> Vec<Vec<u64>> { [[0], [1], [2, 3], [4, 5], [6, 7], [8], [9], [10, 11, 12], [13]] }
+
+/// How long the button has to stay down, in milliseconds.
+pub const LONG_PRESS: u64 = 300
+
+/// The relatives of slot `i`, in a row under it.
+pub fn relatives(i: u64, w: i64) -> (Area, Vec<(u64, Area)>) {
+    let all = slots()
+    let out: Vec<(u64, Area)> = []
+    let x: i64 = 0
+    for (part, a) in bar(w) { if part == BarPart.Slot(i) { x = a.x } }
+    let y = BAR_H + 6
+    for k in 0..all[i].len() { out.push((all[i][k], Area { x: x + k.to_i64() * BAR_ITEM, y, w: BAR_ITEM, h: BAR_ITEM })) }
+    (Area { x: x - 4, y: y - 4, w: all[i].len().to_i64() * BAR_ITEM + 8, h: BAR_ITEM + 8 }, move out)
 }
 
 pub const COLORS: [u32; 6] = [ACCENT, 0xFF9F0A, 0xFFD60A, 0x30D158, 0x0A84FF, 0xFFFFFF]
@@ -147,17 +166,17 @@ pub const CANVAS_GROUND: u32 = 0x141416
 
 /// What stands in the bar, from left to right.
 @derive(Copy, Eq, Show)
-pub enum BarPart { Tool { i: u64 }, Color { i: u64 }, Size { i: u64 }, Backdrop, Undo, Redo, Save }
+pub enum BarPart { Slot { i: u64 }, Color { i: u64 }, Size { i: u64 }, Backdrop, Undo, Redo, Save }
 
 /// Everything in the bar and its place. Tools start at the left, colors and sizes follow, the rest is at the right.
 pub fn bar(w: i64) -> Vec<(BarPart, Area)> {
     let out: Vec<(BarPart, Area)> = []
     let y = (BAR_H - BAR_ITEM) / 2
     let x: i64 = 10
-    for i in 0..tools().len() {
-        // A little air after choosing, after drawing and after writing.
-        if i == 2 || i == 10 { x += 8 }
-        out.push((.Tool(i), Area { x, y, w: BAR_ITEM, h: BAR_ITEM }))
+    for i in 0..slots().len() {
+        // A little air after choosing, and before what changes the picture itself.
+        if i == 2 || i == 7 { x += 8 }
+        out.push((.Slot(i), Area { x, y, w: BAR_ITEM, h: BAR_ITEM }))
         x += BAR_ITEM
     }
     x += 14
@@ -170,7 +189,7 @@ pub fn bar(w: i64) -> Vec<(BarPart, Area)> {
 }
 
 /// The narrowest editor in which nothing in the bar touches.
-pub fn editor_least() -> i64 { 10 + 14 * BAR_ITEM + 16 + 14 + 6 * (DOT + 6) + 8 + 72 + 24 + 4 * BAR_ITEM + 10 }
+pub fn editor_least() -> i64 { 10 + 9 * BAR_ITEM + 16 + 14 + 6 * (DOT + 6) + 8 + 72 + 24 + 4 * BAR_ITEM + 10 }
 
 /// The editor's window for a picture of `w` by `h` points on a screen with `free` room: the picture at
 /// full size if it fits, and never a tiny window.

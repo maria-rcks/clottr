@@ -26,7 +26,7 @@ priv fn over(under: u32, p: u32) -> u32 {
 }
 
 @inline
-priv fn cover_at(d: f32) -> u32 { if d <= -0.5 { 256 } else if d >= 0.5 { 0 } else { ((0.5 - d) * 256.0).to_u32() } }
+pub fn cover_at(d: f32) -> u32 { if d <= -0.5 { 256 } else if d >= 0.5 { 0 } else { ((0.5 - d) * 256.0).to_u32() } }
 
 /// Black or white, whichever reads better on `c`.
 pub fn ink_on(c: u32) -> u32 {
@@ -142,13 +142,19 @@ priv fn stamp(mut out: [u32], view: Area, l: Letters, x: i64, y: i64, color: u32
 
 const BLOCK: i64 = 16
 
-/// Ink on paper darkens what is light, and a marker on a dark ground tints it. Text stays readable on both.
+/// Multiplied where the ground is light, as ink on paper, and screened where it is dark, as light on glass.
 @inline
 priv fn marked(p: u32, color: u32, cover: u32) -> u32 {
     let light = (((p >> 16) & 255) * 77 + ((p >> 8) & 255) * 151 + (p & 255) * 28) >> 8
-    let ink = (((p >> 16) & 255) * ((color >> 16) & 255) / 255) << 16 | (((p >> 8) & 255) * ((color >> 8) & 255) / 255) << 8 | (p & 255) * (color & 255) / 255
-    let tint = mix(p, color, 100)
-    mix(p, blend(tint, ink | 0xff00_0000, light + (light >> 7)), cover)
+    let ink: u32 = 0
+    let glow: u32 = 0
+    for at in [16u32, 8, 0] {
+        let a = (p >> at) & 255
+        let b = (color >> at) & 255
+        ink = ink | ((a * b / 255) << at)
+        glow = glow | ((255 - (255 - a) * (255 - b) / 255) << at)
+    }
+    mix(p, blend(glow | 0xff00_0000, ink | 0xff00_0000, light + (light >> 7)), cover)
 }
 
 priv fn draw(mut out: [u32], view: Area, m: Mark) {
@@ -179,6 +185,34 @@ priv fn draw(mut out: [u32], view: Area, m: Mark) {
     if m.kind is .Step { stamp(mut out, view, m.letters, (m.a.x - m.letters.w.to_f32() / 2.0).round().to_i64(), (m.a.y - m.letters.h.to_f32() / 2.0).round().to_i64(), ink_on(m.color)) }
 }
 
+priv fn effect(px: [u32], s: Shape, mut out: [u32], view: Area, m: Mark, a: Area) {
+    match m.kind {
+        .Pixelate => pixelate(px, s, mut out, view, a, cell_of(m))
+        .Blur => blur(px, s, mut out, view, a, cell_of(m))
+        _ => erase(px, s, mut out, view, a)
+    }
+}
+
+/// Lets an effect fade out over the pixels around it. Inside, every pixel stays fully covered, so the
+/// soft edge shows nothing of what was hidden.
+priv fn soften(px: [u32], s: Shape, mut out: [u32], view: Area, m: Mark, a: Area) {
+    let around = Area { x: a.x - SOFT, y: a.y - SOFT, w: a.w + 2 * SOFT, h: a.h + 2 * SOFT }.within(view)
+    for v in around.y..around.bottom() {
+        let u = around.x
+        while u < around.right() {
+            if a.has(Point { x: u, y: v }) { u = a.right(); continue }
+            let near = Point { x: u, y: v }.kept_in(a)
+            let far = std.num.max<i64>(if u < near.x { near.x - u } else { u - near.x }, if v < near.y { near.y - v } else { v - near.y })
+            // The nearest covered pixel, worked out by itself because it may lie outside the view.
+            let one: [u32; 1] = [0u32; 1]
+            effect(px, s, mut one, Area { x: near.x, y: near.y, w: 1, h: 1 }, m, a)
+            let at = ((v - view.y) * view.w + u - view.x).to_u64()
+            out[at] = blend(out[at], one[0], (256 * (SOFT + 1 - far) / (SOFT + 1)).to_u32())
+            u += 1
+        }
+    }
+}
+
 priv fn to_spots(marks: [Mark], p: Pt) -> f32 {
     let near: f32 = 1000000.0
     for m in marks { if m.kind is .Spotlight { near = less(near, to_box(p, m.a, m.b, 8.0)) } }
@@ -198,12 +232,9 @@ pub fn painted(px: [u32], s: Shape, marks: [Mark], view: Area) -> Vec<u32> {
     for m in marks {
         let a = m.covered(s.area())
         if m.kind is .Spotlight { lit = true }
-        if !m.kind.is_effect() || a.within(view).is_empty() { continue }
-        match m.kind {
-            .Pixelate => pixelate(px, s, mut out, view, a, cell_of(m))
-            .Blur => blur(px, s, mut out, view, a, cell_of(m))
-            _ => erase(px, s, mut out, view, a)
-        }
+        if !m.kind.is_effect() || a.is_empty() || m.reach().within(view).is_empty() { continue }
+        effect(px, s, mut out, view, m, a)
+        soften(px, s, mut out, view, m, a)
     }
     if lit {
         // Several spotlights add up. What none of them reaches gets dark, also block by block.

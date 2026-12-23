@@ -97,6 +97,8 @@ priv fn to_triangle(p: Pt, a: Pt, b: Pt, c: Pt) -> f32 {
 }
 
 const BENDS: u64 = 24
+/// Pixels over which blur, pixelate and erase fade out, all of them outside the marked area.
+pub const SOFT: i64 = 2
 
 /// The points a line runs through: two for a straight one.
 pub fn Mark.course(m: Mark) -> Vec<Pt> {
@@ -174,7 +176,8 @@ pub fn Mark.reach(m: Mark) -> Area {
     let edge: f32 = match m.kind {
         .Arrow => m.size * 4.0 + 6.0
         .Step => m.size + 2.0
-        .Text | .Blur | .Pixelate | .Erase | .Spotlight => 1.0
+        .Blur | .Pixelate | .Erase => SOFT.to_f32() + 1.0
+        .Text | .Spotlight => 1.0
         _ => m.size / 2.0 + 2.0
     }
     let left = (x0 - edge).floor().to_i64()

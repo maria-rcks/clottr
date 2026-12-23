@@ -19,6 +19,38 @@ priv fn screen(w: u64, h: u64) -> Vec<u32> {
     px
 }
 
+/// Three hundred small pictures of every kind, for a strict decoder to read: `draw DIR pictures`.
+@overflow(wrap)
+priv fn pictures(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let seed: u32 = 99
+    for n in 0u64..300 {
+        let w = 1 + n * 37 % 211
+        let h = 1 + n * 53 % 173
+        let px: Vec<u32> = Vec.with_capacity(w * h)
+        for y in 0..h { for x in 0..w {
+            seed = seed * 1664525 + 1013904223
+            let r = seed >> 8
+            let v = match n % 10 {
+                0 => 0
+                1 => r
+                2 => if r % 97 == 0 { r } else { 0x202020 }
+                3 => (x * 255 / w).to_u32() * 0x010101
+                4 => (r % 2) * 0xffffff
+                5 => if x % 9 < 2 { 0xffffff } else { (y * 3).to_u32() }
+                6 => (r & 0x030303) + 0x707070
+                7 => if x < w / 2 { r } else { 0x336699 }
+                8 => ((x ^ y) & 255).to_u32() * 0x010203
+                _ => 1u32 << (r % 24)
+            }
+            px.push(v | (if n % 2 == 0 { 0xff00_0000 } else { r << 24 }))
+        } }
+        let s = core.Shape { w, h, row: w }
+        std.sys.Fs.write("$dir/p$n.png", core.png(px, s, s.area(), n % 2 == 1, 2))?
+        std.sys.Fs.write("$dir/p$n.raw", raw_of(px))?
+    }
+}
+priv fn raw_of(px: [u32]) -> Vec<u8> { let out: Vec<u8> = []; for p in px { out.push_u32_le(p) }; out }
+
 /// The strips on every core, as the app does it on the Mac.
 priv fn fast_png(px: [u32], s: core.Shape) -> Vec<u8> needs { std.tasks.Tasks } {
     let lines = core.png_lines(s.h)
@@ -88,12 +120,10 @@ priv fn preview(hover: bool) -> str {
     out.push("<svg x='${p.picture.x}' y='${p.picture.y}' width='${p.picture.w}' height='${p.picture.h}' viewBox='900 600 600 360' preserveAspectRatio='none' overflow='hidden'><image href='screen.png' width='2560' height='1664'/></svg>")
     if hover {
         out.push(rect(core.Area { x: 0, y: 0, w: p.panel.w, h: p.panel.h }, "#000", 9, "fill-opacity='0.45'"))
-        // Plain signs in place of SF Symbols, which only a Mac may draw.
-        let signs = ["M9,12 L13,16 L17,12 M13,16 L13,7 M8,19 L18,19", "M9,9 L17,17 M17,9 L9,17"]
         for i in 0u64..2 {
             let b = core.preview_button(p, i.to_i64())
             out.push(rect(b, hex(core.GROUND), 13, "fill-opacity='0.95'"))
-            out.push("<path transform='translate(${b.x} ${b.y})' d='${signs[i]}' fill='none' stroke='${hex(core.INK)}' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/>")
+            out.push(drawn(if i == 0 { core.SIGN_SAVE } else { core.SIGN_CLOSE }, core.Area { x: b.x - 2, y: b.y - 2, w: 30, h: 30 }))
         }
     }
     out.push("</g>")
@@ -142,6 +172,12 @@ priv fn settings() -> str {
     page(w, h + top, out)
 }
 
+/// One of clottr's signs, as SVG draws the same path.
+priv fn drawn(path: str, a: core.Area) -> str {
+    let how = if path == core.SIGN_PIXELATE { "fill='${hex(core.INK)}'" } else { "fill='none' stroke='${hex(core.INK)}' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'" }
+    "<path transform='translate(${a.x} ${a.y})' d='$path' $how/>"
+}
+
 /// The editor with one of everything on the picture. The canvas is what the app would paste.
 priv fn editor(p: core.Shape) -> str {
     let w: i64 = 1000
@@ -152,17 +188,14 @@ priv fn editor(p: core.Shape) -> str {
     for (x, c) in [(18i64, "#FF5F57"), (38, "#FEBC2E"), (58, "#28C840")] { out.push("<circle cx='$x' cy='14' r='6' fill='$c'/>") }
     out.push("<g transform='translate(0 $top)'>")
     out.push(rect(core.Area { x: 0, y: core.BAR_H, w, h: h - core.BAR_H }, hex(core.CANVAS_GROUND), 0, ""))
-    // Plain signs in place of SF Symbols, in the order of the tools.
-    let signs = [
-        "M11,9 L11,21 L14,18 L17,23 M11,9 L20,17 L14,18", "M11,7 V19 H23 M7,11 H19 V23", "M9,21 L21,9 M13,9 H21 V17", "M9,21 L21,9", "M8,10 H22 V20 H8 Z", "M15,8 a7,7 0 1,0 0.1,0 Z",
-        "M8,18 c3,-10 5,-8 5,-3 s3,5 4,0 s4,-3 5,0", "M10,20 L18,9 L21,12 L13,21 Z M8,23 H22", "M9,10 V8 H21 V10 M15,8 V22 M12,22 H18", "M15,8 a7,7 0 1,0 0.1,0 Z M14,12 L15.5,11 V19",
-        "M15,7 c3,5 5,7 5,10 a5,5 0 0,1 -10,0 c0,-3 2,-5 5,-10 Z", "M8,8 H22 V22 H8 Z M12.7,8 V22 M17.3,8 V22 M8,12.7 H22 M8,17.3 H22", "M9,17 L16,9 L22,15 L15,22 H12 Z", "M15,11 a4,4 0 1,0 0.1,0 Z M15,6 V8 M15,22 V24 M6,15 H8 M22,15 H24",
-    ]
+    let tools = core.tools()
+    let all = core.slots()
     for (part, a) in core.bar(w) {
         match part {
-            .Tool { i } => {
-                if i == 2 { out.push(rect(a, "#3a3a3d", 6, "")) }
-                out.push("<path transform='translate(${a.x} ${a.y})' d='${signs[i]}' fill='none' stroke='$ink' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/>")
+            .Slot { i } => {
+                if i == 7 { out.push(rect(a, "#3a3a3d", 6, "")) }
+                out.push(drawn(tools[all[i][0]].sign, a))
+                if all[i].len() > 1 { out.push("<path d='M${a.right() - 6},${a.bottom() - 3} h3 v-3 z' fill='$ink'/>") }
             }
             .Color { i } => {
                 out.push("<circle cx='${a.x + a.w / 2}' cy='${a.y + a.h / 2}' r='${a.w / 2 - 2}' fill='${hex(core.COLORS[i])}'/>")
@@ -172,15 +205,21 @@ priv fn editor(p: core.Shape) -> str {
                 if i == 1 { out.push(rect(a, "#3a3a3d", 6, "")) }
                 out.push("<path d='M${a.x + 6},${a.y + a.h / 2} h12' stroke='$ink' stroke-width='${core.SIZES[i] * 3 / 4 + 1}' stroke-linecap='round'/>")
             }
-            _ => {
-                let d = match part { .Undo => "M10,12 H18 a4,4 0 0,1 0,8 H13 M13,8 L9,12 L13,16", .Redo => "M20,12 H12 a4,4 0 0,0 0,8 H17 M17,8 L21,12 L17,16", .Backdrop => "M7,8 H23 V22 H7 Z M11,12 H19 V18 H11 Z", _ => "M10,14 L15,19 L20,14 M15,19 V8 M9,22 H21" }
-                out.push("<path transform='translate(${a.x} ${a.y})' d='$d' fill='none' stroke='$ink' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/>")
-            }
+            .Backdrop => out.push(drawn(core.SIGN_BACKDROP, a))
+            .Undo => out.push(drawn(core.SIGN_UNDO, a))
+            .Redo => out.push(drawn(core.SIGN_REDO, a))
+            .Save => out.push(drawn(core.SIGN_SAVE, a))
         }
     }
     let g = core.fit(p.area(), w, h - core.BAR_H, 40, 0.5)
     let (x, y) = g.place(core.Pt { x: 0.0, y: 0.0 })
     out.push("<image href='edited.png' x='${x.to_i64()}' y='${core.BAR_H + y.to_i64()}' width='${(p.w.to_f64() * g.zoom).to_i64()}' height='${(p.h.to_f64() * g.zoom).to_i64()}'/></g>")
+    // The relatives of blur, as a long press brings them out.
+    let (panel, row) = core.relatives(7, w)
+    out.push("<g transform='translate(0 $top)'>")
+    out.push(rect(panel, "#2a2a2d", 8, "stroke='#fff' stroke-opacity='0.14' stroke-width='0.5'"))
+    for (t, a) in row { out.push(drawn(tools[t].sign, a)) }
+    out.push("</g>")
     page(w, h + top, out)
 }
 
@@ -213,6 +252,7 @@ priv fn marked(px: [u32], s: core.Shape) -> core.Framed {
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
     let args = std.os.args()
     let dir = if args.len() > 0 { args[0].clone() } else { "." }
+    if args.len() > 1 { pictures(dir)?; return 0 }
     let s = core.Shape { w: 2560, h: 1664, row: 2560 }
     let px = screen(s.w, s.h)
     provide { std.tasks.PoolTasks } {

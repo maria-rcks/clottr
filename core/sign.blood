@@ -1,0 +1,135 @@
+/// clottr's own signs, written like the paths of an SVG and drawn here, so that no system symbols have
+/// to be loaded and every platform shows the same.
+namespace core
+
+/// A path as straight pieces. Each part starts at one of `starts`.
+priv struct Outline { points: Vec<Pt>, starts: Vec<u64> }
+
+priv struct Reader { text: str, at: u64 }
+
+priv fn Reader.number(mut r: Reader) -> f32 {
+    let t: [u8] = r.text
+    while r.at < t.len() && (t[r.at] == ' ' || t[r.at] == ',') { r.at += 1 }
+    let sign: f32 = 1.0
+    if r.at < t.len() && t[r.at] == '-' { sign = -1.0; r.at += 1 }
+    let v: f32 = 0.0
+    let part: f32 = 0.0
+    while r.at < t.len() {
+        let c = t[r.at]
+        if c == '.' { if part > 0.0 { break }; part = 1.0; r.at += 1; continue }
+        if c < '0' || c > '9' { break }
+        if part > 0.0 { part /= 10.0; v += (c - '0').to_f32() * part } else { v = v * 10.0 + (c - '0').to_f32() }
+        r.at += 1
+    }
+    sign * v
+}
+
+/// Understands M, L, H, V, C and Z, small letters counting from the last point.
+priv fn outline(path: str) -> Outline {
+    let o = Outline { points: [], starts: [] }
+    let r = Reader { text: path.clone(), at: 0 }
+    let p = Pt { x: 0.0, y: 0.0 }
+    let first = p
+    let command: u8 = 'M'
+    let t: [u8] = path
+    while r.at < t.len() {
+        let c = t[r.at]
+        if c == ' ' || c == ',' { r.at += 1; continue }
+        if c >= 'A' && c != '-' { command = c; r.at += 1; if c != 'Z' && c != 'z' { continue } }
+        let from = if command >= 'a' { p } else { Pt { x: 0.0, y: 0.0 } }
+        match command {
+            'M' | 'm' => {
+                let x = r.number()
+                p = Pt { x: from.x + x, y: from.y + r.number() }
+                first = p
+                o.starts.push(o.points.len())
+                o.points.push(p)
+                // More numbers after a start are lines.
+                command = if command == 'm' { 'l' } else { 'L' }
+            }
+            'L' | 'l' => { let x = r.number(); p = Pt { x: from.x + x, y: from.y + r.number() }; o.points.push(p) }
+            'H' | 'h' => { p = Pt { x: from.x + r.number(), y: p.y }; o.points.push(p) }
+            'V' | 'v' => { p = Pt { x: p.x, y: from.y + r.number() }; o.points.push(p) }
+            'C' | 'c' => {
+                let n: [f32; 6] = [0.0f32; 6]
+                for i in 0u64..6 { n[i] = r.number() + (if i % 2 == 0 { from.x } else { from.y }) }
+                let a = p
+                for i in 1u64..=12 {
+                    let k = i.to_f32() / 12.0
+                    let s = 1.0 - k
+                    let w0 = s * s * s
+                    let w1 = 3.0 * s * s * k
+                    let w2 = 3.0 * s * k * k
+                    let w3 = k * k * k
+                    p = Pt { x: w0 * a.x + w1 * n[0] + w2 * n[2] + w3 * n[4], y: w0 * a.y + w1 * n[1] + w2 * n[3] + w3 * n[5] }
+                    o.points.push(p)
+                }
+            }
+            'Z' | 'z' => { p = first; o.points.push(p); command = 'L' }
+            _ => return o
+        }
+    }
+    o
+}
+
+/// The sign `path`, drawn on a grid of `grid` units, as `size` by `size` pixels. A `line` of zero fills it.
+pub fn drawn_sign(path: str, grid: f32, size: u64, line: f32) -> Letters {
+    let o = outline(path)
+    let k = size.to_f32() / grid
+    let cover: Vec<u8> = Vec.with_capacity(size * size)
+    for y in 0..size { for x in 0..size {
+        if line > 0.0 {
+            let p = Pt { x: (x.to_f32() + 0.5) / k, y: (y.to_f32() + 0.5) / k }
+            let far: f32 = 1000.0
+            for s in 0..o.starts.len() {
+                let end = if s + 1 < o.starts.len() { o.starts[s + 1] } else { o.points.len() }
+                for i in o.starts[s] + 1..end { far = less(far, to_line(p, o.points[i - 1], o.points[i])) }
+            }
+            cover.push(std.num.min<u32>(255, cover_at((far - line / 2.0) * k)).to_u8())
+        } else {
+            let in: u32 = 0
+            for q in 0u64..16 {
+                let p = Pt { x: (x.to_f32() + ((q % 4).to_f32() + 0.5) / 4.0) / k, y: (y.to_f32() + ((q / 4).to_f32() + 0.5) / 4.0) / k }
+                let odd = false
+                for s in 0..o.starts.len() {
+                    let end = if s + 1 < o.starts.len() { o.starts[s + 1] } else { o.points.len() }
+                    for i in o.starts[s] + 1..end {
+                        let a = o.points[i - 1]
+                        let b = o.points[i]
+                        if (a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) / (b.y - a.y) * (b.x - a.x) { odd = !odd }
+                    }
+                }
+                if odd { in += 1 }
+            }
+            cover.push(std.num.min<u32>(255, in * 16).to_u8())
+        }
+    } }
+    Letters { w: size, h: size, cover: move cover }
+}
+
+pub const SIGN_GRID: f32 = 30.0
+pub const SIGN_LINE: f32 = 1.5
+/// The cut-out drop, on a grid of 64. It is filled.
+pub const LOGO: str = "M32,1c5.5,12 23,23 23,39c0,12.7 -10.3,23 -23,23c-12.7,0 -23,-10.3 -23,-23c0,-16 17.5,-27 23,-39zM19,28h9v4.4h-4.6v4.6h-4.4zM19,54h9v-4.4h-4.6v-4.6h-4.4zM45,28h-9v4.4h4.6v4.6h4.4zM45,54h-9v-4.4h4.6v-4.6h4.4z"
+
+pub const SIGN_SELECT: str = "M11,8 L11,21 L14.2,18 L16.6,22.6 M11,8 L20.4,17.2 L14.2,18"
+pub const SIGN_CROP: str = "M11,7 V19 H23 M7,11 H19 V23"
+pub const SIGN_ARROW: str = "M9,21 L21,9 M13,9 H21 V17"
+pub const SIGN_LINE_TOOL: str = "M9,21 L21,9"
+pub const SIGN_BOX: str = "M8,10 H22 V20 H8 Z"
+pub const SIGN_CIRCLE: str = "M15,8 C18.87,8 22,11.13 22,15 C22,18.87 18.87,22 15,22 C11.13,22 8,18.87 8,15 C8,11.13 11.13,8 15,8 Z"
+pub const SIGN_PEN: str = "M8,19 C10,9 13,8 13,14 C13,20 17,21 17,15 C17,11 20,12 22,17"
+pub const SIGN_MARKER: str = "M10.5,19.5 L18,9 L21.4,11.4 L13.9,21.9 Z M8,23 H22"
+pub const SIGN_TEXT: str = "M9,10.5 V8 H21 V10.5 M15,8 V22 M12.5,22 H17.5"
+pub const SIGN_STEP: str = "M15,8 C18.87,8 22,11.13 22,15 C22,18.87 18.87,22 15,22 C11.13,22 8,18.87 8,15 C8,11.13 11.13,8 15,8 Z M13.4,12.8 L15.4,11.4 V18.8"
+pub const SIGN_BLUR: str = "M15,7 C18,12 20.2,14 20.2,17 C20.2,19.8 17.9,22 15,22 C12.1,22 9.8,19.8 9.8,17 C9.8,14 12,12 15,7 Z"
+/// Filled squares in a mosaic, the only sign that isn't lines.
+pub const SIGN_PIXELATE: str = "M8,8h4.7v4.7h-4.7z M17.3,8h4.7v4.7h-4.7z M12.7,12.7h4.6v4.6h-4.6z M8,17.3h4.7v4.7h-4.7z M17.3,17.3h4.7v4.7h-4.7z"
+pub const SIGN_ERASE: str = "M8.5,16.5 L15.5,8.5 L21.5,14 L14.5,22 H12.5 L8.5,18.2 Z M12,12.5 L18,18 M14.5,22 H22"
+/// A lamp, its beam, and the pool of light on the floor.
+pub const SIGN_SPOTLIGHT: str = "M12.8,7 H17.2 V10 H12.8 Z M12.8,10 L8,19.6 M17.2,10 L22,19.6 M8,19.6 C8,22.6 22,22.6 22,19.6 C22,16.6 8,16.6 8,19.6 Z"
+pub const SIGN_BACKDROP: str = "M7,8 H23 V22 H7 Z M11,12 H19 V18 H11 Z"
+pub const SIGN_UNDO: str = "M9,12 H18 C20.2,12 22,13.8 22,16 C22,18.2 20.2,20 18,20 H13 M13,8 L9,12 L13,16"
+pub const SIGN_REDO: str = "M21,12 H12 C9.8,12 8,13.8 8,16 C8,18.2 9.8,20 12,20 H17 M17,8 L21,12 L17,16"
+pub const SIGN_SAVE: str = "M10,14 L15,19 L20,14 M15,19 V7 M9,22.5 H21"
+pub const SIGN_CLOSE: str = "M10,10 L20,20 M20,10 L10,20"

@@ -66,7 +66,7 @@ test "erasing a spot on a smooth ground leaves no spot" {
     for y in 40u64..60 { for x in 40u64..60 { e.px[y * 100 + x] = 0xffff_0000 } }
     e.now.marks.push(drawn(.Erase, pt(38.0, 38.0), pt(62.0, 62.0), 4.0))
     let f = e.finished()
-    for y in 0u64..100 { for x in 0u64..100 { assert at(f, x, y) == 0x204060 } }
+    for y in 0u64..100 { for x in 0u64..100 { assert apart(at(f, x, y), 0x204060) <= 3 } }
 }
 
 test "undo and redo walk through every state" {
@@ -158,4 +158,16 @@ test "a marker can be seen on white and on black" {
         e.now.marks.push(move m)
         assert apart(e.finished().px[20 * 60 + 30], ground) > 150
     }
+}
+
+test "the soft edge of a blur lies outside what is hidden" {
+    let e = plain(100, 100, 0xffff_ffff)
+    for y in 30u64..70 { for x in 30u64..70 { e.px[y * 100 + x] = if (x + y) % 2 == 0 { 0xff00_0000 } else { 0xffff_ffff } } }
+    e.now.marks.push(drawn(.Pixelate, pt(30.0, 30.0), pt(70.0, 70.0), 4.0))
+    let f = e.finished()
+    // Inside there is one gray, up to the last pixel.
+    for y in 30u64..70 { for x in 30u64..70 { let c = at(f, x, y) & 255; assert c > 90 && c < 160 } }
+    let one = at(f, 71, 50) & 255
+    let two = at(f, 70, 50) & 255
+    assert two < one && one < 255 && at(f, 73, 50) == 0xffffff
 }
