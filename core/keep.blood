@@ -8,10 +8,10 @@ const VERSION: u8 = 1
 pub const KEPT: u64 = 10
 
 priv fn number_of(k: Kind) -> u8 {
-    match k { .Arrow => 1, .Line => 2, .Box => 3, .Circle => 4, .Pen => 5, .Marker => 6, .Text => 7, .Step => 8, .Blur => 9, .Pixelate => 10, .Erase => 11, .Spotlight => 12, .Detail => 13 }
+    match k { .Arrow => 1, .Line => 2, .Box => 3, .Circle => 4, .Pen => 5, .Marker => 6, .Text => 7, .Step => 8, .Blur => 9, .Pixelate => 10, .Erase => 11, .Spotlight => 12, .Detail => 13, .Ruler => 14 }
 }
 priv fn kind_of(n: u8) -> Option<Kind> {
-    match n { 1 => .Some(.Arrow), 2 => .Some(.Line), 3 => .Some(.Box), 4 => .Some(.Circle), 5 => .Some(.Pen), 6 => .Some(.Marker), 7 => .Some(.Text), 8 => .Some(.Step), 9 => .Some(.Blur), 10 => .Some(.Pixelate), 11 => .Some(.Erase), 12 => .Some(.Spotlight), 13 => .Some(.Detail), _ => .None }
+    match n { 1 => .Some(.Arrow), 2 => .Some(.Line), 3 => .Some(.Box), 4 => .Some(.Circle), 5 => .Some(.Pen), 6 => .Some(.Marker), 7 => .Some(.Text), 8 => .Some(.Step), 9 => .Some(.Blur), 10 => .Some(.Pixelate), 11 => .Some(.Erase), 12 => .Some(.Spotlight), 13 => .Some(.Detail), 14 => .Some(.Ruler), _ => .None }
 }
 
 priv fn put_pt(mut out: Vec<u8>, p: Pt) { out.push_u32_le(p.x.to_bits()); out.push_u32_le(p.y.to_bits()) }
@@ -91,5 +91,5 @@ pub fn state_from(bytes: [u8], shape: Shape) -> Option<State> {
         if kind is .Pen | .Marker && m.path.len() == 0 { return .None }
         marks.push(move m)
     }
-    .Some(State { marks: move marks, crop, backdrop, half, turns })
+    .Some(State { marks: move marks, crop, backdrop, half, turns, base: 0 })
 }

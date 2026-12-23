@@ -9,7 +9,9 @@ pub struct Backdrop { pub pad: i64, pub radius: f32, pub from: u32, pub to: u32 
 @derive(Eq)
 pub struct State { pub marks: Vec<Mark>, pub crop: Area, pub backdrop: Option<Backdrop>, pub half: bool
     /// Quarters by which the original was turned clockwise.
-    pub turns: u64 }
+    pub turns: u64
+    /// Which of the caller's originals this is about. Adding a capture makes a new one.
+    pub base: u64 }
 
 pub struct Edit {
     pub shape: Shape
@@ -28,7 +30,7 @@ pub fn is_clear(px: [u32], s: Shape) -> bool {
 
 pub fn Edit.open(px: [u32], shape: Shape) -> Edit { Edit.of(shape, is_clear(px, shape)) }
 pub fn Edit.of(shape: Shape, clear: bool) -> Edit {
-    Edit { shape, clear, now: State { marks: [], crop: shape.area(), backdrop: .None, half: false, turns: 0 }, past: [], future: [], chosen: .None }
+    Edit { shape, clear, now: State { marks: [], crop: shape.area(), backdrop: .None, half: false, turns: 0, base: 0 }, past: [], future: [], chosen: .None }
 }
 
 /// Call before a change, so that undo leads back to here.

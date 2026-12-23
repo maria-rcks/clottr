@@ -6,7 +6,7 @@ namespace core
 pub struct Pt { pub x: f32, pub y: f32 }
 
 @derive(Copy, Eq, Show)
-pub enum Kind { Arrow, Line, Box, Circle, Pen, Marker, Text, Step, Blur, Pixelate, Erase, Spotlight, Detail }
+pub enum Kind { Arrow, Line, Box, Circle, Pen, Marker, Text, Step, Blur, Pixelate, Erase, Spotlight, Detail, Ruler }
 
 /// Letters as coverage, 0 to 255 per pixel. The Mac draws them, `core` colors them.
 @derive(Eq)
@@ -152,6 +152,7 @@ pub fn Mark.distance(m: Mark, course: [Pt], p: Pt) -> f32 {
         }
         .Box => { let d = to_box(p, m.a, m.b, m.size); if m.filled { d } else { (if d < 0.0 { -d } else { d }) - m.size / 2.0 } }
         .Circle => { let d = to_circle(p, m.a, m.b); if m.filled { d } else { (if d < 0.0 { -d } else { d }) - m.size / 2.0 } }
+        .Ruler => less(to_line(p, m.a, m.b) - m.size / 2.0, less(m.cross_bar(p, m.a), m.cross_bar(p, m.b)))
         .Step => length(p.x - m.a.x, p.y - m.a.y) - m.size
         // From the lens at `b`, or from the ring around what it shows at `a`.
         .Detail => less(length(p.x - m.b.x, p.y - m.b.y) - m.size, length(p.x - m.a.x, p.y - m.a.y) - m.size / ENLARGED)
@@ -182,6 +183,8 @@ pub fn Mark.reach(m: Mark) -> Area {
         .Arrow => m.size * 4.0 + 6.0
         .Step => m.size + 2.0
         .Detail => m.size + 4.0
+        // Its bars, and room for the number in the middle.
+        .Ruler => m.size * 3.0 + 4.0 + more(m.letters.w.to_f32(), m.letters.h.to_f32()) / 2.0
         .Blur | .Pixelate | .Erase => SOFT.to_f32() + 1.0
         .Text | .Spotlight => 1.0
         _ => m.size / 2.0 + 2.0
@@ -212,6 +215,7 @@ pub fn Mark.hit(m: Mark, p: Pt, slack: f32) -> bool { m.distance(m.course(), p) 
 /// Points that change the mark when dragged: ends and middle of lines, corners of the rest.
 pub fn Mark.handles(m: Mark) -> Vec<Pt> {
     match m.kind {
+        .Ruler => [m.a, m.b]
         .Arrow | .Line => [m.a, m.b, Pt { x: (m.a.x + m.b.x) / 2.0 + m.bend.x, y: (m.a.y + m.b.y) / 2.0 + m.bend.y }]
         .Pen | .Marker | .Step | .Text => []
         .Detail => [m.a, m.b]
@@ -234,6 +238,17 @@ pub fn Mark.pulled(m: Mark, i: u64, p: Pt) -> Mark {
     if i == 3 { out.b = Pt { x: p.x, y: m.b.y }; out.a = Pt { x: m.a.x, y: p.y } }
     out
 }
+
+/// Distance to the bar that ends a ruler at `end`, across its line.
+priv fn Mark.cross_bar(m: Mark, p: Pt, end: Pt) -> f32 {
+    let l = more(0.001, length(m.b.x - m.a.x, m.b.y - m.a.y))
+    let x = -(m.b.y - m.a.y) / l * m.size * 2.5
+    let y = (m.b.x - m.a.x) / l * m.size * 2.5
+    to_line(p, Pt { x: end.x - x, y: end.y - y }, Pt { x: end.x + x, y: end.y + y }) - m.size / 2.0
+}
+
+/// How long a ruler is, in whole pixels.
+pub fn Mark.long(m: Mark) -> u64 { length(m.b.x - m.a.x, m.b.y - m.a.y).round().to_u64() }
 
 /// The mark after its picture, `h` pixels high, was turned clockwise by a quarter. Letters stay upright.
 pub fn Mark.turned(m: Mark, h: f32) -> Mark {

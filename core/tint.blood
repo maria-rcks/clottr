@@ -1,0 +1,114 @@
+/// Colors in words, and how well two of them read on each other.
+namespace core
+
+@derive(Copy, Eq, Show)
+pub enum Notation { Hex, Rgb, Oklch }
+
+priv fn channel(c: u32, shift: u32) -> f64 { ((c >> shift) & 255).to_f64() / 255.0 }
+/// One channel as light, by the curve of sRGB.
+priv fn light(v: f64) -> f64 { if v <= 0.04045 { v / 12.92 } else { std.f64.pow((v + 0.055) / 1.055, 2.4) } }
+
+/// `v` with `digits` digits after the point.
+priv fn fixed(v: f64, digits: u64) -> str {
+    let scale: u64 = 1
+    for _i in 0..digits { scale *= 10 }
+    let minus = v < 0.0
+    let n = ((if minus { -v } else { v }) * scale.to_f64() + 0.5).floor().to_u64()
+    let out = "${if minus && n > 0 { "-" } else { "" }}${n / scale}"
+    if digits == 0 { return out }
+    let rest = "${n % scale}"
+    out.push(".")
+    for _i in rest.len()..digits { out.push("0") }
+    out.push(rest)
+    out
+}
+
+/// Lightness, chroma and hue as CSS's `oklch()` counts them.
+pub fn oklch(c: u32) -> (f64, f64, f64) {
+    let r = light(channel(c, 16))
+    let g = light(channel(c, 8))
+    let b = light(channel(c, 0))
+    let l = std.f64.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
+    let m = std.f64.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
+    let s = std.f64.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
+    let x = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s
+    let y = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s
+    let chroma = std.f64.sqrt(x * x + y * y)
+    // Gray has no hue.
+    let hue = if chroma < 0.0002 { 0.0 } else { std.f64.atan2(y, x) * 57.29577951308232 }
+    (0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s, chroma, if hue < 0.0 { hue + 360.0 } else { hue })
+}
+
+pub fn color_text(c: u32, how: Notation) -> str {
+    match how {
+        .Hex => {
+            let out = std.bytes.Bytes.new()
+            out.push_byte('#')
+            for i in 0u32..6 { out.push_byte(b"0123456789ABCDEF"[((c >> (20 - 4 * i)) & 15).to_u64()]) }
+            std.text.from_utf8_lossy(out)
+        }
+        .Rgb => "rgb(${(c >> 16) & 255} ${(c >> 8) & 255} ${c & 255})"
+        .Oklch => { let (l, k, h) = oklch(c); "oklch(${fixed(l * 100.0, 1)}% ${fixed(k, 3)} ${fixed(h, 1)})" }
+    }
+}
+
+priv fn luminance(c: u32) -> f64 { 0.2126 * light(channel(c, 16)) + 0.7152 * light(channel(c, 8)) + 0.0722 * light(channel(c, 0)) }
+
+/// The ratio of WCAG 2, from 1 to 21.
+pub fn wcag(a: u32, b: u32) -> f64 {
+    let x = luminance(a)
+    let y = luminance(b)
+    if x > y { (x + 0.05) / (y + 0.05) } else { (y + 0.05) / (x + 0.05) }
+}
+
+priv fn apca_light(c: u32) -> f64 {
+    let y = 0.2126729 * std.f64.pow(channel(c, 16), 2.4) + 0.7151522 * std.f64.pow(channel(c, 8), 2.4) + 0.0721750 * std.f64.pow(channel(c, 0), 2.4)
+    if y < 0.022 { y + std.f64.pow(0.022 - y, 1.414) } else { y }
+}
+
+/// The contrast of APCA (0.0.98G) for text on a ground, about -108 to 106. Negative means light on dark.
+pub fn apca(text: u32, ground: u32) -> f64 {
+    let t = apca_light(text)
+    let g = apca_light(ground)
+    let d = g - t
+    if d > -0.0005 && d < 0.0005 { return 0.0 }
+    if g > t {
+        let c = (std.f64.pow(g, 0.56) - std.f64.pow(t, 0.57)) * 1.14
+        if c < 0.1 { 0.0 } else { (c - 0.027) * 100.0 }
+    } else {
+        let c = (std.f64.pow(g, 0.65) - std.f64.pow(t, 0.62)) * 1.14
+        if c > -0.1 { 0.0 } else { (c + 0.027) * 100.0 }
+    }
+}
+
+/// Both in a few signs, like `17.4:1  Lc 98`.
+pub fn contrast_text(text: u32, ground: u32) -> str {
+    let l = apca(text, ground)
+    "${fixed(wcag(text, ground), 1)}:1  Lc ${fixed(if l < 0.0 { -l } else { l }, 0)}"
+}
+
+/// The color of what is written around `p`: the pixel within ten of it that differs most from the ground,
+/// which is the color most pixels there have, or nearly have.
+pub fn text_color(px: [u32], s: Shape, p: Point) -> u32 {
+    let a = Area { x: p.x - 10, y: p.y - 10, w: 21, h: 21 }.within(s.area())
+    if a.is_empty() { return 0 }
+    let ground: u32 = 0
+    let most: u64 = 0
+    for y in a.y..a.bottom() { for x in a.x..a.right() {
+        let c = px[y.to_u64() * s.row + x.to_u64()]
+        let same: u64 = 0
+        // Every third pixel is enough to know the ground.
+        let v = a.y
+        while v < a.bottom() { let u = a.x; while u < a.right() { if apart(px[v.to_u64() * s.row + u.to_u64()], c) < 12 { same += 1 }; u += 3 }; v += 3 }
+        if same > most { most = same; ground = c }
+    } }
+    let best = ground
+    for y in a.y..a.bottom() { for x in a.x..a.right() { let c = px[y.to_u64() * s.row + x.to_u64()]; if apart(c, ground) > apart(best, ground) { best = c } } }
+    best & 0xff_ffff
+}
+
+/// The average color of the pixels the lens shows around `p`.
+pub fn around_color(px: [u32], s: Shape, p: Point) -> u32 {
+    let half = (LENS_PIXELS - 1) / 2
+    average(px, s, Area { x: p.x - half, y: p.y - half, w: LENS_PIXELS, h: LENS_PIXELS }.within(s.area())) & 0xff_ffff
+}

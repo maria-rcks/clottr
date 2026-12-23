@@ -144,10 +144,10 @@ priv fn preview(hover: bool) -> str {
     out.push("<svg x='${p.picture.x}' y='${p.picture.y}' width='${p.picture.w}' height='${p.picture.h}' viewBox='900 600 600 360' preserveAspectRatio='none' overflow='hidden'><image href='screen.png' width='2560' height='1664'/></svg>")
     if hover {
         out.push(rect(core.Area { x: 0, y: 0, w: p.panel.w, h: p.panel.h }, "#000", 9, "fill-opacity='0.45'"))
-        for i in 0u64..2 {
+        for i in 0u64..3 {
             let b = core.preview_button(p, i.to_i64())
             out.push(rect(b, hex(core.GROUND), 13, "fill-opacity='0.95'"))
-            out.push(drawn(if i == 0 { core.SIGN_SAVE } else { core.SIGN_CLOSE }, core.Area { x: b.x - 2, y: b.y - 2, w: 30, h: 30 }))
+            out.push(drawn(if i == 0 { core.SIGN_SAVE } else if i == 1 { core.SIGN_PIN } else { core.SIGN_CLOSE }, core.Area { x: b.x - 2, y: b.y - 2, w: 30, h: 30 }))
         }
     }
     out.push("</g>")
@@ -232,6 +232,7 @@ priv fn editor(p: core.Shape) -> str {
                 if i == 1 { out.push(rect(a, "#3a3a3d", 6, "")) }
                 out.push("<path d='M${a.x + 6},${a.y + a.h / 2} h12' stroke='$ink' stroke-width='${core.SIZES[i] * 3 / 4 + 1}' stroke-linecap='round'/>")
             }
+            .Add => out.push(drawn(core.SIGN_ADD, a))
             .Backdrop => out.push(drawn(core.SIGN_BACKDROP, a))
             .Undo => out.push(drawn(core.SIGN_UNDO, a))
             .Redo => out.push(drawn(core.SIGN_REDO, a))

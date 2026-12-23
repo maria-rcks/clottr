@@ -1,0 +1,28 @@
+/// Another capture beside the open one.
+namespace core
+
+/// The new picture, and where the part of the old one and the added one go in it.
+@derive(Copy, Eq, Show)
+pub struct Joint { pub shape: Shape, pub old: Area, pub added: Area }
+
+/// Puts a picture of `w` by `h` under the visible part or to the right of it, whichever keeps the whole
+/// more compact. The marks move along, the crop becomes the whole, and undo leads back to before.
+/// The caller makes the pixels, and `base` is the number it gives them.
+pub fn Edit.join(mut e: Edit, w: i64, h: i64, base: u64) -> Joint {
+    let c = e.now.crop.within(e.shape.area())
+    let under = high(high(c.w, w), c.h + h)
+    let beside = high(c.w + w, high(c.h, h))
+    let down = under <= beside
+    let added = if down { Area { x: 0, y: c.h, w, h } } else { Area { x: c.w, y: 0, w, h } }
+    let all_w = high(c.w, added.right()).to_u64()
+    let all_h = high(c.h, added.bottom()).to_u64()
+    let marks: Vec<Mark> = []
+    for m in e.now.marks { marks.push(m.shifted((-c.x).to_f32(), (-c.y).to_f32())) }
+    e.now.marks = move marks
+    e.now.turns = 0
+    e.now.base = base
+    e.shape = Shape { w: all_w, h: all_h, row: all_w }
+    e.now.crop = e.shape.area()
+    e.chosen = .None
+    Joint { shape: e.shape, old: c, added }
+}

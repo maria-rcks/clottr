@@ -131,12 +131,13 @@ test "skipping blocks changes no pixel" {
     // The slow way: every pixel asked for by itself, which leaves nothing to skip.
     let e = plain(160, 130, 0xff60_6060)
     for (kind, ax, ay, bx, by, size) in [
-        (Kind.Circle, 5.0f32, 50.0f32, 155.0f32, 62.0f32, 3.0f32), (.Detail, 40.0, 40.0, 110.0, 80.0, 30.0), (.Circle, 60.0, 4.0, 70.0, 126.0, 3.0), (.Circle, 20.0, 20.0, 140.0, 110.0, 6.0), (.Box, 10.0, 10.0, 150.0, 120.0, 5.0),
+        (Kind.Circle, 5.0f32, 50.0f32, 155.0f32, 62.0f32, 3.0f32), (.Detail, 40.0, 40.0, 110.0, 80.0, 30.0), (.Ruler, 20.0, 100.0, 140.0, 30.0, 4.0), (.Circle, 60.0, 4.0, 70.0, 126.0, 3.0), (.Circle, 20.0, 20.0, 140.0, 110.0, 6.0), (.Box, 10.0, 10.0, 150.0, 120.0, 5.0),
         (.Arrow, 150.0, 120.0, 12.0, 9.0, 7.0), (.Line, 3.0, 64.0, 157.0, 66.0, 1.0), (.Step, 80.0, 65.0, 80.0, 65.0, 40.0), (.Marker, 20.0, 30.0, 20.0, 30.0, 30.0), (.Spotlight, 30.0, 30.0, 130.0, 100.0, 4.0),
     ] {
         for filled in [false, true] {
             let m = drawn(kind, pt(ax, ay), pt(bx, by), size)
             m.filled = filled
+            if kind is .Ruler { m.letters = Letters { w: 20, h: 12, cover: Vec.filled(240, 200) } }
             if kind is .Marker { m.path.push(pt(140.0, 90.0)) }
             let marks: Vec<Mark> = [m]
             let fast = painted(e.px, e.edit.shape, marks, e.edit.shape.area())

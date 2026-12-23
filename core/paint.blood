@@ -198,6 +198,21 @@ priv fn draw(px: [u32], s: Shape, mut out: [u32], view: Area, wide: i64, m: Mark
         }
         by += BLOCK
     }
+    if m.kind is .Ruler && m.letters.w > 0 {
+        // The number stands on a plate of the ruler's color in its middle.
+        let w = m.letters.w.to_i64()
+        let h = m.letters.h.to_i64()
+        let x = ((m.a.x + m.b.x) / 2.0 - w.to_f32() / 2.0).round().to_i64()
+        let y = ((m.a.y + m.b.y) / 2.0 - h.to_f32() / 2.0).round().to_i64()
+        let a = Pt { x: (x - 6).to_f32(), y: y.to_f32() }
+        let b = Pt { x: (x + w + 6).to_f32(), y: (y + h).to_f32() }
+        let plate = Area { x: x - 6, y, w: w + 12, h }.within(view)
+        for v in plate.y..plate.bottom() { for u in plate.x..plate.right() {
+            let at = ((v - view.y) * wide + u - view.x).to_u64()
+            out[at] = mix(out[at], m.color, cover_at(to_box(Pt { x: u.to_f32() + 0.5, y: v.to_f32() + 0.5 }, a, b, 6.0)))
+        } }
+        stamp(mut out, view, wide, m.letters, x, y, ink_on(m.color))
+    }
     if m.kind is .Step { stamp(mut out, view, wide, m.letters, (m.a.x - m.letters.w.to_f32() / 2.0).round().to_i64(), (m.a.y - m.letters.h.to_f32() / 2.0).round().to_i64(), ink_on(m.color)) }
 }
 

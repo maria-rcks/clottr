@@ -1,0 +1,23 @@
+/// Distances between edges on screen.
+namespace core
+
+/// How much a pixel may differ from the one it is compared with and still count as the same ground.
+pub const SAME: u32 = 24
+
+/// The even stretch around `p`: how far it goes to the left and right in the line of `p`, and up and down
+/// in its column, until something else begins. Never empty, because `p` itself belongs to it.
+pub fn stretch(px: [u32], s: Shape, p: Point, same: u32) -> Area {
+    let p = p.kept_in(s.area())
+    let line = p.y.to_u64() * s.row
+    let col = p.x.to_u64()
+    let c = px[line + col]
+    let left = col
+    while left > 0 && apart(px[line + left - 1], c) <= same { left -= 1 }
+    let right = col + 1
+    while right < s.w && apart(px[line + right], c) <= same { right += 1 }
+    let top = p.y.to_u64()
+    while top > 0 && apart(px[(top - 1) * s.row + col], c) <= same { top -= 1 }
+    let bottom = p.y.to_u64() + 1
+    while bottom < s.h && apart(px[bottom * s.row + col], c) <= same { bottom += 1 }
+    Area { x: left.to_i64(), y: top.to_i64(), w: (right - left).to_i64(), h: (bottom - top).to_i64() }
+}

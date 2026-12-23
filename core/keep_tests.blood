@@ -2,7 +2,7 @@ namespace core
 
 priv fn everything() -> State {
     let e = Edit.of(Shape { w: 800, h: 600, row: 800 }, false)
-    for (k, i) in [(Kind.Arrow, 0u32), (.Line, 1), (.Box, 2), (.Circle, 3), (.Pen, 4), (.Marker, 5), (.Text, 6), (.Step, 7), (.Blur, 8), (.Pixelate, 9), (.Erase, 10), (.Spotlight, 11), (.Detail, 12)] {
+    for (k, i) in [(Kind.Arrow, 0u32), (.Line, 1), (.Box, 2), (.Circle, 3), (.Pen, 4), (.Marker, 5), (.Text, 6), (.Step, 7), (.Blur, 8), (.Pixelate, 9), (.Erase, 10), (.Spotlight, 11), (.Detail, 12), (.Ruler, 13)] {
         let m = Mark.new(k, Pt { x: 10.5 + i.to_f32(), y: 20.0 }, 0x123456 + i, 4.0 + i.to_f32())
         m.b = Pt { x: 100.0, y: 90.25 }
         m.bend = Pt { x: -3.0, y: 0.5 }

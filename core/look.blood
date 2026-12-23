@@ -62,10 +62,10 @@ pub fn preview(w: i64, h: i64, screen: Area) -> Preview {
     Preview { panel, picture: Area { x: (PREVIEW_W - pw) / 2, y: (high_enough - ph) / 2, w: pw, h: ph } }
 }
 
-/// The preview's buttons, side by side in the middle: save and close.
+/// The preview's buttons, side by side in the middle: save, pin and close.
 pub fn preview_button(p: Preview, i: i64) -> Area {
-    let gap: i64 = 10
-    let all = 2 * PREVIEW_BUTTON + gap
+    let gap: i64 = 6
+    let all = 3 * PREVIEW_BUTTON + 2 * gap
     Area { x: (p.panel.w - all) / 2 + i * (PREVIEW_BUTTON + gap), y: (p.panel.h - PREVIEW_BUTTON) / 2, w: PREVIEW_BUTTON, h: PREVIEW_BUTTON }
 }
 
@@ -88,29 +88,32 @@ pub const SET_WINDOW: u64 = 1
 pub const SET_SCREEN: u64 = 2
 pub const SET_AGAIN: u64 = 3
 pub const SET_TEXT: u64 = 4
-pub const SET_COPY: u64 = 5
-pub const SET_PREVIEW: u64 = 6
-pub const SET_EDITOR: u64 = 7
-pub const SET_SAVE: u64 = 8
-pub const SET_FOLDER: u64 = 9
-pub const SET_NAME: u64 = 10
-pub const SET_FORMAT: u64 = 11
-pub const SET_HALF: u64 = 12
-pub const SET_SHADOW: u64 = 13
-pub const SET_BREAKS: u64 = 14
-pub const SET_KEEP: u64 = 15
+pub const SET_COLOR: u64 = 5
+pub const SET_MEASURE: u64 = 6
+pub const SET_COPY: u64 = 7
+pub const SET_PREVIEW: u64 = 8
+pub const SET_EDITOR: u64 = 9
+pub const SET_SAVE: u64 = 10
+pub const SET_FOLDER: u64 = 11
+pub const SET_NAME: u64 = 12
+pub const SET_FORMAT: u64 = 13
+pub const SET_HALF: u64 = 14
+pub const SET_SHADOW: u64 = 15
+pub const SET_NOTATION: u64 = 16
+pub const SET_BREAKS: u64 = 17
+pub const SET_KEEP: u64 = 18
 /// Shown only while captures are kept.
-pub const SET_KEEP_NOTE: u64 = 16
-pub const SET_LOGIN: u64 = 17
+pub const SET_KEEP_NOTE: u64 = 19
+pub const SET_LOGIN: u64 = 20
 
 pub fn settings() -> Vec<Line> {
     let out: Vec<Line> = []
     let y: i64 = 20
-    let rows: [(str, Control, str, i64); 18] = [
-        ("Area", .Keys, "⇧⌘S", 0), ("Window", .Keys, "", 0), ("Screen", .Keys, "", 0), ("Same area", .Keys, "", 0), ("Read text", .Keys, "", 0),
+    let rows: [(str, Control, str, i64); 21] = [
+        ("Area", .Keys, "⇧⌘S", 0), ("Window", .Keys, "", 0), ("Screen", .Keys, "", 0), ("Same area", .Keys, "", 0), ("Read text", .Keys, "", 0), ("Color", .Keys, "", 0), ("Measure", .Keys, "", 0),
         ("After capture", .Check, "Copy", 14), ("", .Check, "Show preview", 0), ("", .Check, "Open editor", 0), ("", .Check, "Save", 0),
         ("Folder", .Folder, "Pictures", 14), ("Name", .Text, DEFAULT_PATTERN, 0), ("Format", .Choice, "PNG", 0), ("", .Check, "Half size", 0),
-        ("Windows", .Check, "With shadow", 14), ("Text", .Check, "Line breaks", 0), ("Earlier", .Check, "Keep the last 10", 0), ("", .Note, "The originals still show what you blur.", -4), ("Login", .Check, "Open clottr", 0),
+        ("Windows", .Check, "With shadow", 14), ("Colors", .Choice, "HEX", 0), ("Text", .Check, "Line breaks", 0), ("Earlier", .Check, "Keep the last 10", 0), ("", .Note, "The originals still show what you blur.", -4), ("Login", .Check, "Open clottr", 0),
     ]
     for (label, control, text, gap) in rows {
         // A line that isn't offered keeps its number, but takes no room.
@@ -160,12 +163,13 @@ pub fn tools() -> Vec<ToolLook> {
         ToolLook { tool: .Fill(.Circle), sign: SIGN_CIRCLE, key: "g", solid: true },
         ToolLook { tool: .Fill(.Blur), sign: SIGN_BLUR_TEXT, key: "m", solid: false },
         ToolLook { tool: .Draw(.Detail), sign: SIGN_DETAIL, key: "d", solid: false },
+        ToolLook { tool: .Draw(.Ruler), sign: SIGN_RULER, key: "u", solid: false },
     ]
 }
 
 /// The places in the bar, each with the numbers of its tools. The first one shows, and the others come
 /// out when the mouse button stays down.
-pub fn slots() -> Vec<Vec<u64>> { [[0], [1], [2, 3], [4, 5, 14, 15], [6, 7], [8], [9], [10, 16, 11, 12], [13, 17]] }
+pub fn slots() -> Vec<Vec<u64>> { [[0], [1], [2, 3, 18], [4, 5, 14, 15], [6, 7], [8], [9], [10, 16, 11, 12], [13, 17]] }
 
 /// How long the button has to stay down, in milliseconds.
 pub const LONG_PRESS: u64 = 300
@@ -195,7 +199,7 @@ pub const CANVAS_GROUND: u32 = 0x141416
 
 /// What stands in the bar, from left to right.
 @derive(Copy, Eq, Show)
-pub enum BarPart { Slot { i: u64 }, Color { i: u64 }, Size { i: u64 }, Backdrop, Undo, Redo, Save }
+pub enum BarPart { Slot { i: u64 }, Color { i: u64 }, Size { i: u64 }, Add, Backdrop, Undo, Redo, Save }
 
 /// Everything in the bar and its place. Tools start at the left, colors and sizes follow, the rest is at the right.
 pub fn bar(w: i64) -> Vec<(BarPart, Area)> {
@@ -214,12 +218,12 @@ pub fn bar(w: i64) -> Vec<(BarPart, Area)> {
     x += 8
     for i in 0u64..3 { out.push((.Size(i), Area { x, y, w: 24, h: BAR_ITEM })); x += 24 }
     let right = w - 10
-    for part in [BarPart.Save, BarPart.Redo, BarPart.Undo, BarPart.Backdrop] { right -= BAR_ITEM; out.push((part, Area { x: right, y, w: BAR_ITEM, h: BAR_ITEM })) }
+    for part in [BarPart.Save, BarPart.Redo, BarPart.Undo, BarPart.Backdrop, BarPart.Add] { right -= BAR_ITEM; out.push((part, Area { x: right, y, w: BAR_ITEM, h: BAR_ITEM })) }
     out
 }
 
 /// The narrowest editor in which nothing in the bar touches.
-pub fn editor_least() -> i64 { 10 + 9 * BAR_ITEM + 16 + 14 + 7 * (DOT + 6) + 8 + 72 + 24 + 4 * BAR_ITEM + 10 }
+pub fn editor_least() -> i64 { 10 + 9 * BAR_ITEM + 16 + 14 + 7 * (DOT + 6) + 8 + 72 + 24 + 5 * BAR_ITEM + 10 }
 
 /// The editor's window for a picture of `w` by `h` points on a screen with `free` room: the picture at
 /// full size if it fits, and never a tiny window.

@@ -1,0 +1,55 @@
+namespace core
+
+priv fn near(a: f64, b: f64, by: f64) -> bool { a - b < by && b - a < by }
+
+test "contrast agrees with the published values" {
+    assert near(wcag(0x000000, 0xffffff), 21.0, 0.001) && near(wcag(0xffffff, 0xffffff), 1.0, 0.001) && near(wcag(0x777777, 0xffffff), 4.478, 0.001)
+    // From the test values of APCA's own documentation.
+    for (t, g, want) in [(0x888888u32, 0xffffffu32, 63.056469930209424f64), (0xffffff, 0x888888, -68.54146436644962), (0x000000, 0xaaaaaa, 58.146262578561334), (0xaaaaaa, 0x000000, -56.24113336839742), (0x112233, 0xddeeff, 91.66830811481631), (0xddeeff, 0x112233, -93.06770049484275)] {
+        assert near(apca(t, g), want, 0.0001)
+    }
+    assert contrast_text(0x000000, 0xffffff) == "21.0:1  Lc 106"
+}
+
+test "colors are written as CSS reads them" {
+    assert color_text(0xE51732, .Hex) == "#E51732" && color_text(0xE51732, .Rgb) == "rgb(229 23 50)"
+    let (l, c, h) = oklch(0xff0000)
+    assert near(l, 0.62796, 0.0001) && near(c, 0.25768, 0.0001) && near(h, 29.234, 0.01)
+    assert color_text(0xffffff, .Oklch) == "oklch(100.0% 0.000 0.0)" && color_text(0x000000, .Oklch) == "oklch(0.0% 0.000 0.0)"
+    assert fixed(-0.04, 1) == "0.0" && fixed(1.05, 2) == "1.05" && fixed(9.999, 2) == "10.00"
+}
+
+test "the color of text is the one that stands out, wherever one points" {
+    let s = Shape { w: 60, h: 40, row: 64 }
+    let px: Vec<u32> = Vec.filled(s.row * s.h, 0xfffa_faf8)
+    for y in 12u64..24 { for x in 20u64..40 { if x % 5 == 0 { px[y * s.row + x] = 0xff20_3040; px[y * s.row + x + 1] = 0xff90_98a0 } } }
+    for p in [Point { x: 30, y: 18 }, Point { x: 31, y: 18 }, Point { x: 28, y: 9 }] { assert text_color(px, s, p) == 0x203040 }
+    assert text_color(px, s, Point { x: 5, y: 35 }) == 0xfafaf8 && around_color(px, s, Point { x: 52, y: 32 }) == 0xfafaf8
+}
+
+test "a stretch ends where something else begins" {
+    let s = Shape { w: 100, h: 80, row: 104 }
+    let px: Vec<u32> = Vec.filled(s.row * s.h, 0xff20_2020)
+    for y in 30u64..55 { for x in 20u64..60 { px[y * s.row + x] = 0xffe0_e0e0 } }
+    assert stretch(px, s, Point { x: 25, y: 40 }, SAME) == Area { x: 20, y: 30, w: 40, h: 25 }
+    // Between the box and the border of the screen.
+    let gap = stretch(px, s, Point { x: 80, y: 40 }, SAME)
+    assert gap.x == 60 && gap.w == 40 && gap.y == 0 && gap.h == 80
+    assert stretch(px, s, Point { x: -5, y: 500 }, SAME).has(Point { x: 0, y: 79 })
+}
+
+test "a joined picture keeps the marks in place, and undo takes it apart" {
+    let e = Edit.of(Shape { w: 200, h: 100, row: 200 }, false)
+    let m = Mark.new(.Line, Pt { x: 50.0, y: 40.0 }, 0, 4.0)
+    m.b = Pt { x: 90.0, y: 40.0 }
+    e.now.marks.push(move m)
+    e.now.crop = Area { x: 30, y: 20, w: 160, h: 60 }
+    e.remember()
+    let j = e.join(150, 70, 1)
+    // Wide pictures go under each other, high ones beside each other.
+    assert j == Joint { shape: Shape { w: 160, h: 130, row: 160 }, old: Area { x: 30, y: 20, w: 160, h: 60 }, added: Area { x: 0, y: 60, w: 150, h: 70 } }
+    assert e.now.marks[0].a == Pt { x: 20.0, y: 20.0 } && e.now.crop == e.shape.area() && e.now.base == 1
+    assert e.undo() && e.now.base == 0 && e.now.crop.w == 160 && e.now.marks[0].a.x == 50.0
+    let t = Edit.of(Shape { w: 60, h: 300, row: 60 }, false)
+    assert t.join(50, 280, 1).added == Area { x: 60, y: 0, w: 50, h: 280 }
+}
