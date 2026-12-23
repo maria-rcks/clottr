@@ -23,7 +23,7 @@ On Linux: everything in `core`, among it 24,000 random editing sessions with the
 ## Not tried yet
 
 - **Scrolling a real page.**
-- **Surviving a crash on a Mac.** The part that writes the picture was really crashed on Linux in eight ways. The Mac's test for all of it hasn't run yet.
+- **Surviving a crash on a Mac.** A second process was crashed in five ways. Four of the pictures were saved pixel by pixel. The fifth, one that was just being made, was lost, because another thread freed it too early. That is fixed and was tried 24 times on Linux, but not yet on a Mac.
 - Waking up, unlocking and closing the lid.
 - Printing on paper.
 - Dragging a picture out into other apps, and opening one from Finder while clottr isn't running.

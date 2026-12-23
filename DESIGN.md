@@ -66,9 +66,9 @@ Scrolling by hand needs no further permission. Scrolling by itself would need ac
 
 A capture must not be lost because clottr fails. But a picture on disk could show what someone meant to blur, so while all is well nothing is written. A small table in memory says where the latest picture lies: one that is being packed, one in the preview that wasn't copied or saved, what was scrolled so far, or the original and the marks of an editor.
 
-Blood ends a program that breaks a rule, such as reading past the end of a list, with `_exit(101)`. It has no hook for that. `tools/build-mac.sh` redirects exactly this call to `app/rescue.blood`, and the build fails if it doesn't find it. Faults of memory and aborts come there as signals. The code there writes the picture with nothing but system calls, because whoever failed may hold a lock or have broken the heap. The beginning of the file is written last, so a file that was cut short doesn't count.
+Blood ends a program that breaks a rule, such as reading past the end of a list, with `_exit(101)`. It has no hook for that. `tools/build-mac.sh` redirects exactly this call to `app/rescue.blood`, and the build fails if it doesn't find it. Faults of memory and aborts come there as signals. The code there writes the picture with nothing but system calls, because whoever failed may hold a lock or have broken the heap. The beginning of the file is written last, so a file that was cut short doesn't count. Other threads go on meanwhile, so whoever is about to free a picture that is in the table stops there.
 
-The next start shows the picture as a preview that stays, and in the menu as "Unsaved Capture", with the marks still editable. The file is renamed before it is read and then deleted, so one that itself makes clottr crash is tried once. If someone ends clottr by force or the power fails, nothing is saved.
+The next start shows the picture as a preview that stays, and in the menu as "Unsaved Capture", with the marks still editable. The file is renamed before it is read and then deleted, so one that itself makes clottr crash is tried once. Only the user can read the file, and one older than a day is deleted without being shown. If someone ends clottr by force or the power fails, nothing is saved.
 
 `core/rough_tests.blood` looks for such faults with random marks, sizes and steps.
 
@@ -87,6 +87,10 @@ The marks have a format of their own with a version (`core/keep.blood`). Later v
 Apple's Vision reads text and QR codes. It keeps its models in memory once they are loaded, which is more than clottr may take. So clottr starts itself again with `--read`, gets the text through a pipe, and what Vision took ends with that process. The waiting app never loads Vision.
 
 Three of these look at the picture at the same time: one reads carefully, one fast, one looks for codes. A code wins, then careful text if it comes within 1.5 seconds, then fast text. On some Macs the careful model can't be loaded and never answers. Then it isn't asked again until the Mac is started anew. Codes are looked for by Vision, which knows every kind, and by Core Image, which finds QR codes sooner. The first with a result wins. After 5 seconds without anyone, clottr says that macOS can't read. Who wins is decided in `core/race.blood`.
+
+## Printing
+
+macOS prints. Its print system stays in memory once it was used, so clottr starts itself again with `--print` for each print, as it does for reading.
 
 ## Look
 
