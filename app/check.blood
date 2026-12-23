@@ -654,6 +654,7 @@ priv fn check_scrolling(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsaf
     let h: u64 = 1000
     let head: u64 = 90
     a.prefs.copy = true
+    a.prefs.preview = true
     begin_scroll(mut a, 0, core.Area { x: 100, y: 100, w: 1200, h: 1000 })
     if a.scrolling.len() != 1 { return say(false, "room for a long picture") }
     let times: Vec<u64> = []
@@ -683,6 +684,8 @@ priv fn check_scrolling(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsaf
     finish_scroll(mut a, true)
     let done = await_job(mut a)
     let took = if done is .Some(j) { j.ready - from } else { 0 }
+    let shown = a.previews.len() == 1
+    a.prefs.preview = false
     drop_previews(mut a)
     let .Some(want) = new_sheet(w, far + h) else { return say(false, "memory for the page") }
     let px = std.ffi.MutPtr.from_raw<u32>(want.at)
@@ -690,6 +693,7 @@ priv fn check_scrolling(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsaf
     let wrong: Option<str> = match Mac.data_for(a.board, ns("public.png")) { .Some(png) => first_wrong(png, want), .None => .Some("nothing to paste") }
     drop_sheet(want)
     let failed = say(wrong is .None && long == far + h, "a long picture of $w x $long, ready to paste ${ms(took)} after the end: ${wrong ?? "pixel by pixel"}")
+    failed += say(shown, "its beginning in the preview")
     rest(mut a, 1_000_000_000)
     let after = memory_now()
     failed + say(after <= before + 3_000_000, "${mb(before)} MB before scrolling, ${mb(after)} MB after, at most 3 MB more")

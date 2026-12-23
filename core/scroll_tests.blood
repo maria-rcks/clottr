@@ -128,4 +128,6 @@ test "an empty page is neither lost nor scrolled" {
     let px: Vec<u32> = Vec.filled(W * H, 0xffff_ffff)
     let s = Scroll.new(lines(px))
     assert s.next(lines(px)) == .Same && s.long() == H.to_i64()
+    // Nothing at all, or a picture of another size, changes nothing either.
+    assert s.next([]) == .Lost && s.next([1, 2, 3]) == .Lost && s.long() == H.to_i64() && s.next(lines(px)) == .Same
 }

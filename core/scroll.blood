@@ -55,6 +55,8 @@ priv fn is_plain(v: u32) -> bool { v & 1 == 1 }
 
 /// Takes in the next picture. A `Lost` one changes nothing, so scrolling back a little finds the way again.
 pub fn Scroll.next(mut s: Scroll, lines: [u32]) -> Step {
+    // Pictures of another size can't be compared.
+    if lines.len() != s.before.len() || lines.len() == 0 { return .Lost }
     let h = s.h.to_u64()
     let differs = false
     let inked: u64 = 0

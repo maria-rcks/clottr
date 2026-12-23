@@ -10,7 +10,7 @@ trap '[ -z "$own" ] || kill "$own" 2>/dev/null; rm -rf "$logs"' EXIT
 start() { open -g -n -W --stdout "$logs/$1" --stderr "$logs/$1" clottr-test.app --args "--$1"; }
 
 # Waits for the line "NAME as process N" of the test, and prints N.
-process() { for _ in $(seq 1 600); do p=$(sed -n "s/.*$1 as process \([0-9]*\).*/\1/p" "$logs/test" 2>/dev/null); [ -n "$p" ] && { echo "$p"; return; }; grep -q "^RESULT" "$logs/test" && return 1; sleep 0.1; done; return 1; }
+process() { for _ in $(seq 1 600); do p=$(sed -n "s/.*$1 as process \([0-9]*\).*/\1/p" "$logs/test" 2>/dev/null); [ -n "$p" ] && { echo "$p"; return; }; grep -q "^RESULT" "$logs/test" && return 1; kill -0 "$tested" 2>/dev/null || return 1; sleep 0.1; done; return 1; }
 
 # The real clottr, which only waits, measured from outside: 3 seconds to settle, then 10 that must cost nothing.
 idle() {
@@ -39,6 +39,8 @@ if [ "${1:-}" = --test ]; then
   if pid=$(process "after the settings"); then heap -s "$pid" > "$logs/heap-after" 2>/dev/null; footprint -p "$pid" > "$logs/kinds" 2>&1; fi
   wait $tested; wait $measured; idle_ok=$?
   cat "$logs/test"
+  # A crash leaves no result. The last step that began is the one it ended in.
+  grep -q "^RESULT" "$logs/test" || echo "FAIL  the test ended early, in step $(grep -E '^[0-9]+\. ' "$logs/test" | tail -n 1)"
   # The same pictures again, read with zlib as most other apps do.
   python3 check-png.py /tmp/clottr-check; zlib_ok=$?; rm -rf /tmp/clottr-check
   echo "What opening the settings once leaves behind:"; python3 heap-diff.py "$logs/heap-before" "$logs/heap-after"

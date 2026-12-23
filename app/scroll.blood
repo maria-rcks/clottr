@@ -21,8 +21,13 @@ pub struct Scrolling {
     next: u64, moved: u64, begun: u64
 }
 
+/// Says no instead of reading past an end: a picture that can't be used must not cost the ones before it.
 @c_fn("clottr_lines")
-pub fn lines_at(px: [u32], w: u64, h: u64, row: u64, mut out: [u32]) { core.lines_into(px, core.Shape { w, h, row }, mut out) }
+pub fn lines_at(px: [u32], w: u64, h: u64, row: u64, mut out: [u32]) -> bool {
+    if w == 0 || h == 0 || row < w || px.len() < (h - 1) * row + w || out.len() != h * core.PIECES { return false }
+    core.lines_into(px, core.Shape { w, h, row }, mut out)
+    true
+}
 
 /// The lines to take off at the top, and those at the end times 2^32.
 @c_fn("clottr_bounced")
@@ -52,11 +57,12 @@ pub fn new_scrolling(r: Option<Ready>, screen: u64, area: core.Area, scale: f64)
 pub fn take_in(mut s: Scrolling, p: Picture) -> bool needs { Mac, std.Unsafe } {
     let now = std.perf.now_ns()
     s.next = now + if now - s.moved > 2_000_000_000 { SELDOM } else { LATER }
-    if p.width != s.area.w.to_u64() || p.height != s.area.h.to_u64() { return true }
+    if p.width != s.area.w.to_u64() || p.height != s.area.h.to_u64() { s.lost = true; return true }
     let _ = Mac.lock(p.surface, 1, 0)
     defer { let _ = Mac.unlock(p.surface, 1, 0) }
     let lines: Vec<u32> = Vec.filled(p.height * core.PIECES, 0)
-    Mac.lines(Mac.base(p.surface), surface_count(p.surface), p.width, p.height, p.row / 4, mut lines)
+    let size = lines.len()
+    if !Mac.lines(Mac.base(p.surface), surface_count(p.surface), p.width, p.height, p.row / 4, mut lines, size) { s.lost = true; return true }
     let h = s.area.h
     let from: i64 = 0
     let to: i64 = 0

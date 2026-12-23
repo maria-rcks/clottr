@@ -426,7 +426,7 @@ priv fn show_scroll(mut a: App) needs { Mac } {
     let screen = a.scrolling[0].screen
     let area = a.scrolling[0].area
     let long = long_of(a.scrolling[0])
-    let label = if a.scrolling[0].lost { "Too fast, go back a little" } else if long == area.h { "Scroll, then ↩" } else { "${core.size_text(area.w, long)}  ↩" }
+    let label = if a.scrolling[0].lost && a.scrolling[0].seam.len() > 0 { "Too fast, go back a little" } else if long == area.h { "Scroll, then ↩" } else { "${core.size_text(area.w, long)}  ↩" }
     at_once() { arrange(a.screens[screen].overlay, WHOLE, Shown { area: .Some(area), at: core.Point { x: 0, y: 0 }, lens: false, frozen: false, label: label.clone(), reach: .None, dim: 0.3 }) }
 }
 
@@ -449,7 +449,7 @@ pub fn finish_scroll(mut a: App, wanted: bool) needs { Mac, std.Unsafe, objc.Blo
         at_once() { thaw(a.screens[screen].overlay) }
     }
     tidy_soon(mut a)
-    let .Some(sheet) = end_scrolling(move s, wanted) else { return }
+    let .Some(sheet) = end_scrolling(move s, wanted) else { if wanted { toast(mut a, "Nothing was captured") }; return }
     let scale = if screen < a.screens.len() { a.screens[screen].scale.to_u64() } else { 2 }
     let small = if a.prefs.preview { core.PREVIEW_W.to_u64() * scale } else { 0 }
     a.long_job = start_edited(sheet, false, scale, a.prefs.copy, small, a.mail, a.board, a.hand, std.perf.now_ns())

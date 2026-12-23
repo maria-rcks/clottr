@@ -33,6 +33,7 @@ compile() {
 }
 
 # C functions against the headers, here those that every Unix has. link.sh does it with Apple's.
+python3 tools/functions.py own app
 python3 tools/functions.py list app/sys.blood > "$out/functions.txt"
 python3 tools/functions.py check "$out/functions.txt" unix
 

@@ -1,4 +1,7 @@
-"""Compares the C functions in app/sys.blood with the headers of the system it runs on.
+"""Compares the C functions in app/sys.blood with the headers of the system it runs on, and those that
+clottr calls in itself with their own definitions.
+
+  functions.py own app                                clottr's own, both sides
 
   functions.py list app/sys.blood > functions.txt     what clottr declares, one function per line
   functions.py check functions.txt                    on the Mac, with Apple's headers
@@ -7,7 +10,7 @@
 A letter stands for how a value travels: p an address, 1 2 4 8 a whole number of that many bytes, d and f
 floating point, v nothing, and from A on a structure, one letter for every 8 bytes. A number where the
 header wants an address is a fault, unless app/sys.blood says that it is one."""
-import re, subprocess, sys, tempfile
+import os, re, subprocess, sys, tempfile
 
 UNIX = 'calloc free getpid mmap munmap localtime_r time dlopen _exit sleep memcpy'.split()
 STRUCTS = {'Rect': 32, 'Spot2': 16, 'HotKeyId': 8}
@@ -87,6 +90,36 @@ def compile_and_run(rows, unix):
         print(f'{len(left)} C functions compared with the headers, {ran.stdout.count("FAIL")} wrong')
         return ran.returncode
 
+def own_shape(params, back):
+    """What travels, one word for each value. A list is an address and a length, and an address fits in 8 bytes."""
+    out = [KINDS.get(back.strip(), back.strip())]
+    for p in split(params):
+        how, _, kind = p.rpartition(': ') if re.match(r'(@ptr |mut |move )*\w+: ', p) else ('', '', p)
+        words, kind = how.split(), kind.strip()
+        changed = 'mut' in words or kind.startswith('mut ')
+        kind = kind.removeprefix('mut ')
+        if kind.startswith('['): out += ['8'] if '@ptr' in words else ['8', '8']
+        elif changed or kind in ('Obj', 'Option<Obj>') or 'Ptr<' in kind: out.append('8')
+        else: out.append(KINDS.get(kind, kind))
+    return ['v' if out[0] in ('()', '') else '8' if out[0] == 'Obj' else out[0]] + out[1:]
+
+def compare_own(folder):
+    text = {f: open(os.path.join(folder, f)).read() for f in sorted(os.listdir(folder)) if f.endswith('.blood')}
+    made, bad, seen = {}, 0, 0
+    signature = r'\((.*)\)\s*(?:->\s*(.*?))?'
+    for t in text.values():
+        for name, params, back in re.findall(r'@c_fn\("(\w+)"\)\npub fn \w+' + signature + r'\s*\{', t): made[name] = own_shape(params, back)
+    for line in text['sys.blood'].split('\n'):
+        call = re.match(r'\s*fn \w+' + signature + r'\s*= "(clottr_\w+)"', line)
+        kept = re.match(r'\s*@c_symbol\("(clottr_\w+)"\).*CFn<fn\((.*)\) -> (.*)>\s*$', line)
+        if not call and not kept: continue
+        name, shape = (call[3], own_shape(call[1], call[2] or '')) if call else (kept[1], own_shape(kept[2], kept[3] or ''))
+        seen += 1
+        if made.get(name) != shape: print(f'FAIL  {name} is {" ".join(made.get(name, ["nowhere"]))}, app/sys.blood has {" ".join(shape)}'); bad += 1
+    print(f"{seen} declarations of clottr's own functions compared, {bad} wrong")
+    return bad
+
+if sys.argv[1] == 'own': sys.exit(1 if compare_own(sys.argv[2]) else 0)
 if sys.argv[1] == 'list':
     for symbol, shape in sorted(set(declared(sys.argv[2]))): print(symbol, shape)
 else:
