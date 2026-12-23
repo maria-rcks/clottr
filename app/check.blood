@@ -838,7 +838,15 @@ priv fn check_odd(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, obj
     let path = "/tmp/clottr-print.pdf"
     let files = Mac.files(Mac.files_class())
     let _ = Mac.remove_file(files, ns(path), 0)
-    let printed = print_png(png, 2.0, path)
+    let before = memory_now()
+    let printed = false
+    if start_print(png, 2.0, path) is .Some(task) {
+        let end = std.perf.now_ns() + 10_000_000_000
+        while Mac.is_running(task) && std.perf.now_ns() < end { rest(mut a, 10_000_000) }
+        printed = !Mac.is_running(task) && Mac.exit_status(task) == 0
+        Mac.release(task)
+    }
+    tell("${mb(before)} MB before printing, ${mb(memory_now())} MB after")
     let size: u64 = if Mac.data_file(Mac.data_class(), ns(path)) is .Some(d) { Mac.length(d) } else { 0 }
     let _ = Mac.remove_file(files, ns(path), 0)
     Mac.release(png)
@@ -949,6 +957,7 @@ pub fn run_step(ctx: Option<std.ffi.Ptr<u8>>) {
             14 => check_screen(mut a)
             _ => { let bad = check_reading(mut a); drop_keys(mut a); bad }
         }
+        tell("${mb(memory_now())} MB at the end of this step")
         at.write(Step { app: std.hot.box_new<App>(move a), failed: s.failed + failed, ..s })
     }
 }

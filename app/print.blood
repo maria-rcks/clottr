@@ -1,9 +1,10 @@
-/// Printing, which macOS does nearly alone.
+/// Printing, which macOS does nearly alone. Its print system stays in memory once it was used, 10 MB of it.
+/// So clottr starts itself again for that, as it does for reading, and the app that waits never loads it.
 namespace clottr
 
 /// Prints a picture on one page, a long one on as many as it takes. With `into`, a PDF is written there and
 /// nothing shows.
-pub fn print_png(png: Obj, scale: f64, into: str) -> bool needs { Mac, std.Unsafe } {
+priv fn print_png(png: Obj, scale: f64, into: str) -> bool needs { Mac, std.Unsafe } {
     let (w, h) = png_size(png)
     if w == 0 || h == 0 { return false }
     let .Some(image) = Mac.image_from(Mac.alloc(Mac.image_class()), png) else { return false }
@@ -23,4 +24,35 @@ pub fn print_png(png: Obj, scale: f64, into: str) -> bool needs { Mac, std.Unsaf
     let job = Mac.print_job(Mac.print_class(), view, info)
     if !into.is_empty() { Mac.show_print_panel(job, false); Mac.show_print_progress(job, false) }
     Mac.run_print(job)
+}
+
+/// Starts the process that prints. It deletes the picture as soon as it has read it.
+pub fn start_print(png: Obj, scale: f64, into: str) -> Option<Obj> needs { Mac, std.Unsafe } {
+    let folder = drop_folder()
+    let _ = Mac.make_folder(Mac.files(Mac.files_class()), ns(folder), true, 0, 0)
+    let path = "$folder/printing ${std.perf.now_ns()}.png"
+    if !Mac.write_file(png, ns(path), false) { return .None }
+    let task = Mac.new(Mac.task_class())
+    let words = Mac.autorelease(Mac.new(Mac.array_class()))
+    for w in ["--print", path.clone(), "${scale.to_u64()}", into.clone()] { Mac.add(words, ns(w)) }
+    Mac.set_program(task, Mac.program(Mac.bundle(Mac.bundle_class())))
+    Mac.set_words(task, words)
+    if Mac.launch(task, 0) { return .Some(task) }
+    Mac.release(task)
+    let _ = Mac.remove_file(Mac.files(Mac.files_class()), ns(path), 0)
+    .None
+}
+
+/// What `--print PATH SCALE INTO` does.
+pub fn print_and_end(args: [str]) needs { Mac, std.Unsafe } {
+    let app = Mac.app(Mac.app_class())
+    let _ = Mac.set_policy(app, 1)
+    Mac.finish_launching(app)
+    let ok = false
+    if Mac.data_file(Mac.data_class(), ns(args[1])) is .Some(png) {
+        let _ = Mac.remove_file(Mac.files(Mac.files_class()), ns(args[1]), 0)
+        if args[3].is_empty() { Mac.activate(app, true) }
+        ok = print_png(png, (std.num.parse_u64(args[2]) ?? 1).to_f64(), args[3])
+    }
+    Mac.leave(if ok { 0 } else { 1 })
 }

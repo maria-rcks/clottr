@@ -1,6 +1,7 @@
 namespace clottr
 
 /// With `--read PATH BREAKS WAY`, clottr only reads the text in a picture, prints it and ends.
+/// With `--print PATH SCALE INTO`, it only prints a picture.
 /// With `--wait`, clottr doesn't ask for the permission. tools/run.sh measures it like that.
 pub fn main() needs { std.sys.Env, std.sys.Stdio } {
     let args = std.os.args()
@@ -11,6 +12,7 @@ pub fn main() needs { std.sys.Env, std.sys.Stdio } {
             read_and_end(args)
             return
         }
+        if args.len() > 3 && args[0] == "--print" { print_and_end(args); return }
         let a = start(false, Mac.general_board(Mac.board_class()))
         if !waits { let _ = allowed(mut a); offer_left(mut a) }
         Mac.pool_pop(pool)

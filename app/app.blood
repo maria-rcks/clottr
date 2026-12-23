@@ -885,7 +885,7 @@ pub fn after_edit(mut a: App, i: u64, what: Outcome) needs { Mac, std.Unsafe, ob
             let .Some(f) = picture_now(mut a.editors[i]) else { return }
             let png = Obj { raw: png_of_sheet(f, a.editors[i].edit.needs_alpha(), 1) }
             drop_sheet(f)
-            if png.raw != 0 { let _ = print_png(png, a.editors[i].scale, ""); Mac.release(png) }
+            if png.raw != 0 { if start_print(png, a.editors[i].scale, "") is .Some(t) { Mac.release(t) }; Mac.release(png) }
         }
         .Read => {
             let .Some(f) = picture_now(mut a.editors[i]) else { return }

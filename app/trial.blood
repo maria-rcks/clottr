@@ -10,6 +10,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } {
             clottr.read_and_end(args)
             return 0
         }
+        if args.len() > 3 && mode == "--print" { clottr.print_and_end(args); return 0 }
         clottr.run_check(mode, if args.len() > 1 { args[1].clone() } else { "" })
     } }
 }

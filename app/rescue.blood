@@ -22,10 +22,12 @@ pub struct Safe { quiet: u64, state: u64, folder: u64, path: u64, file: FileHead
 
 /// How the file begins. Marks follow, then from the next multiple of 16 on the pixels or the PNG.
 @repr(C) @derive(Copy)
-pub struct FileHead { magic: u64, png: u64, size: u64, w: u64, h: u64, window: u64, reach: u64, scale: u64, marks_size: u64 }
+pub struct FileHead { magic: u64, png: u64, size: u64, w: u64, h: u64, window: u64, reach: u64, scale: u64, marks_size: u64, when: u64 }
 /// "clottr" and a version. Written last, so a file that was cut short doesn't count.
 const MAGIC: u64 = 0x0001_7274_746f_6c63
-const HEAD_SIZE: u64 = 72
+const HEAD_SIZE: u64 = 80
+/// A picture nobody came back for within a day, in seconds, is deleted without being shown.
+const DAY: i64 = 86400
 
 priv fn after_marks(marks_size: u64) -> u64 { (HEAD_SIZE + marks_size + 15) / 16 * 16 }
 priv fn table(safe: u64) -> std.ffi.MutPtr<Safe> needs { std.Unsafe } { std.ffi.MutPtr.from_raw<Safe>(safe) }
@@ -57,6 +59,8 @@ pub fn new_safe(quiet: bool, signals: bool) -> u64 needs { Mac, std.Unsafe } {
     safe
 }
 
+priv fn state_of(safe: u64) -> std.ffi.MutPtr<u64> needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u64>(safe + 8) }
+
 /// Several threads use the table, each its own entry. So an entry is written by itself, never all of them.
 priv fn entry(safe: u64, place: u64) -> std.ffi.MutPtr<Entry> needs { std.Unsafe } {
     std.ffi.MutPtr.from_raw<Entry>(safe + 32 + HEAD_SIZE + place * std.mem.size_of<Entry>())
@@ -70,9 +74,19 @@ pub fn hold(safe: u64, place: u64, e: Entry) needs { Mac, std.Unsafe } {
     // Never half old and half new: a time of zero means that nothing is there.
     at.write(NOTHING)
     if old.marks != 0 && old.marks != e.marks { Mac.free(old.marks) }
-    if e.at == 0 { return }
-    at.write(Entry { since: 0, ..e })
-    at.write(Entry { since: if place == OFFER { 1 } else { std.perf.now_ns() }, ..e })
+    if e.at != 0 {
+        at.write(Entry { since: 0, ..e })
+        at.write(Entry { since: if place == OFFER { 1 } else { std.perf.now_ns() }, ..e })
+    }
+    stay_if_ending(safe)
+}
+
+/// While one thread ends clottr, the others go on. Whoever changes the table frees memory next, which may
+/// be what is being written. So it stays here and never comes back.
+priv fn stay_if_ending(safe: u64) needs { Mac, std.Unsafe } {
+    // The change above has to be seen by others before this looks.
+    std.sync.fence(.SeqCst)
+    if state_of(safe).read() != 0 { for _i in 0u64..500 { let _ = Mac.sleep_us(10_000) } }
 }
 
 /// Forgets it, if it is still the one of `owner`.
@@ -123,16 +137,18 @@ priv fn rescue() -> bool needs { Mac, std.Unsafe } {
     if safe == 0 { return false }
     let t = table(safe).read()
     let quiet = t.quiet == 1
-    if t.state != 0 {
+    // Whoever is first writes.
+    if state_of(safe).read() != 0 {
         // Another thread is at it. Ending now would cut it short.
-        for _i in 0u64..300 { if table(safe).read().state == 2 { break }; let _ = Mac.sleep_us(10_000) }
+        for _i in 0u64..300 { std.sync.fence(.SeqCst); if state_of(safe).read() == 2 { break }; let _ = Mac.sleep_us(10_000) }
         return quiet
     }
-    t.state = 1
+    state_of(safe).write(1)
+    std.sync.fence(.SeqCst)
     let best = NOTHING
-    for i in 0..PLACES { if t.entries[i].since > best.since { best = t.entries[i] } }
-    t.file = FileHead { magic: 0, png: best.png, size: best.size, w: best.w, h: best.h, window: best.window, reach: best.reach, scale: best.scale, marks_size: best.marks_size }
-    table(safe).write(t)
+    for i in 0..PLACES { let e = entry(safe, i).read(); if e.since > best.since { best = e } }
+    t.file = FileHead { magic: 0, png: best.png, size: best.size, w: best.w, h: best.h, window: best.window, reach: best.reach, scale: best.scale, marks_size: best.marks_size, when: Mac.seconds_now(0).to_u64() }
+    std.ffi.MutPtr.from_raw<FileHead>(safe + 32).write(t.file)
     if best.since != 0 {
         let _ = Mac.make_dir(t.folder, 448)
         let file = Mac.create_file(t.path, 384)
@@ -153,9 +169,8 @@ priv fn rescue() -> bool needs { Mac, std.Unsafe } {
             let _ = Mac.close_file(file)
         }
     }
-    let t = table(safe).read()
-    t.state = 2
-    table(safe).write(t)
+    std.sync.fence(.SeqCst)
+    state_of(safe).write(2)
     quiet
 }
 
@@ -197,6 +212,7 @@ priv fn read_left(path: Obj) -> Option<Offer> needs { Mac, std.Unsafe } {
     let f = std.ffi.Ptr.from_raw<FileHead>(at).read()
     let from = if f.marks_size < 100_000_000 { after_marks(f.marks_size) } else { size }
     if f.magic != MAGIC || from >= size || f.scale == 0 || f.scale > 8 || f.reach > 1000 { return .None }
+    if Mac.seconds_now(0) - f.when.to_i64() > DAY { return .None }
     let marks: Vec<u8> = []
     let p = std.ffi.Ptr.from_raw<u8>(at + HEAD_SIZE)
     for i in 0..f.marks_size { marks.push(p.read_at(i)) }
