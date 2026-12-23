@@ -1,0 +1,155 @@
+namespace clottr
+
+priv fn say(ok: bool, text: str) -> u64 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("${if ok { "ok  " } else { "FAIL" }}  $text")
+    if ok { 0 } else { 1 }
+}
+
+/// Microseconds as milliseconds with two digits.
+priv fn ms(ns: u64) -> str {
+    let hundredths = ns / 10_000
+    let rest = hundredths % 100
+    "${hundredths / 100}.${if rest < 10 { "0" } else { "" }}$rest ms"
+}
+
+priv fn middle(mut times: Vec<u64>) -> u64 { times.sort(); times[times.len() / 2] }
+
+/// How long a whole screen takes to become pasteable, on a clipboard of its own. The user's is not touched.
+priv fn clipboard_proof(p: Picture) -> u64 needs { std.sys.Stdio, Mac } {
+    let board = Mac.private_board(Mac.board_class())
+    defer Mac.end_board(board)
+    let png = Mac.string(Mac.string_class(), c"public.png")
+    let tiff = Mac.string(Mac.string_class(), c"public.tiff")
+    let a = std.perf.now_ns()
+    let .Some(small) = png_data(p) else { return say(false, "PNG from Apple's encoder") }
+    let b = std.perf.now_ns()
+    let _ = Mac.clear_board(board)
+    let set = Mac.set_data(board, small, png)
+    let c = std.perf.now_ns()
+    let back = if Mac.data_for(board, png) is .Some(d) { Mac.length(d) } else { 0 }
+    let failed = say(set && back == Mac.length(small), "PNG pasted back, ${back / 1000} kB")
+    std.sys.Stdio.eprintln("      Apple's PNG encoder ${ms(b - a)}, handed to the clipboard ${ms(c - b)}")
+    let _ = Mac.lock(p.surface, 1, 0)
+    let d = std.perf.now_ns()
+    let raw = Mac.data_with(Mac.data_class(), Mac.base(p.surface), p.row * p.height)
+    let _ = Mac.clear_board(board)
+    let raw_set = Mac.set_data(board, raw, tiff)
+    let e = std.perf.now_ns()
+    let _ = Mac.unlock(p.surface, 1, 0)
+    std.sys.Stdio.eprintln("      the same without compression, ${p.row * p.height / 1000} kB, copied and handed over in ${ms(e - d)}")
+    Mac.release(small)
+    failed + say(raw_set, "uncompressed picture accepted")
+}
+
+/// Tries shortcut, capture and overlay. Opens no window, asks for nothing, takes no focus.
+priv fn proof() -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, objc.BlockRuntime } {
+    let failed: u64 = 0
+    let app = Mac.app(Mac.app_class())
+    let _ = Mac.set_policy(app, 2)
+
+    let data = Mac.calloc(1, 16)
+    failed += say(listen(data) == 0, "listening for shortcuts")
+    let key = register(1, KEY_S, CMD | SHIFT)
+    match key {
+        .Ok(k) => {
+            failed += say(true, "cmd+shift+s registered, no permission needed")
+            let from = std.perf.now_ns()
+            let sent = pretend(1)
+            let seen = std.ffi.Ptr.from_raw<Pressed>(data).read()
+            failed += say(sent == 0 && seen.id == 1 && seen.count == 1, "press arrived (status $sent, shortcut ${seen.id}, ${seen.count} time)")
+            if seen.at > from { std.sys.Stdio.eprintln("      press to handler ${(seen.at - from) / 1000} us") }
+            failed += say(Mac.drop_hotkey(k) == 0, "shortcut given back")
+        }
+        .Err(e) => { failed += say(false, "cmd+shift+s refused with status $e") }
+    }
+
+    let begun = std.perf.now_ns()
+    let empty = build_overlay(Rect { x: 0.0, y: 0.0, w: 1280.0, h: 832.0 })
+    failed += say(!Mac.is_visible(empty.panel), "overlay built in ${ms(std.perf.now_ns() - begun)} and kept hidden")
+
+    if !Mac.may_capture() {
+        std.sys.Stdio.eprintln("skip  no screen recording permission here, so nothing was captured")
+        return failed
+    }
+    let asked = std.perf.now_ns()
+    let ready = match prepare(Mac.main_display(), true) { .Ok(r) => r, .Err(e) => { return failed + say(false, "display: $e") } }
+    failed += say(true, "display ${ready.width}x${ready.height} prepared in ${ms(std.perf.now_ns() - asked)}")
+    failed += say(ready.hides_own, "own windows left out of pictures")
+    let takes: Vec<u64> = []
+    let shows: Vec<u64> = []
+    let lit: u64 = 0
+    for i in 0..20 {
+        let a = std.perf.now_ns()
+        let p = match take(ready) { .Ok(p) => p, .Err(e) => { return failed + say(false, "capture: $e") } }
+        let b = std.perf.now_ns()
+        freeze(empty, p)
+        let c = std.perf.now_ns()
+        takes.push(b - a)
+        shows.push(c - b)
+        let _ = Mac.lock(p.surface, 1, 0)
+        let pixels = std.ffi.Ptr.from_raw<u32>(Mac.base(p.surface))
+        for y in 0..p.height / 16 { if (pixels.read_at(y * 16 * (p.row / 4) + p.width / 2) & 0xff_ffff) != 0 { lit += 1 } }
+        let _ = Mac.unlock(p.surface, 1, 0)
+        if i == 19 { failed += clipboard_proof(p) }
+        drop_picture(p)
+    }
+    failed += say(lit > 0, "20 pictures, pixels read in place, $lit samples not black")
+    std.sys.Stdio.eprintln("      capture: middle ${ms(middle(mut takes))}, best ${ms(takes[0])}, worst ${ms(takes[takes.len() - 1])}")
+    std.sys.Stdio.eprintln("      into the hidden overlay: middle ${ms(middle(mut shows))}, worst ${ms(shows[shows.len() - 1])}")
+    failed += say(!Mac.is_visible(empty.panel), "overlay still hidden")
+    failed
+}
+
+/// Shows the real frozen screen for a second, lets clicks through, and photographs it.
+priv fn show_once(path: std.ffi.CStr) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, objc.BlockRuntime } {
+    if !Mac.may_capture() { return say(false, "screen recording permission is missing") }
+    let app = Mac.app(Mac.app_class())
+    let _ = Mac.set_policy(app, 1)
+    Mac.finish_launching(app)
+    let id = Mac.main_display()
+    let all = match prepare(id, false) { .Ok(r) => r, .Err(e) => { return say(false, "display: $e") } }
+    let o = build_overlay(Rect { x: 0.0, y: 0.0, w: all.frame.w, h: all.frame.h })
+    Mac.ignore_mouse(o.panel, true)
+    let ready = match prepare(id, true) { .Ok(r) => r, .Err(e) => { return say(false, "display: $e") } }
+    match take(ready) { .Ok(p) => drop_picture(p), .Err(e) => { return say(false, "capture: $e") } }
+
+    let start = std.perf.now_ns()
+    let p = match take(ready) { .Ok(p) => p, .Err(e) => { return say(false, "capture: $e") } }
+    let taken = std.perf.now_ns()
+    select(o, Rect { x: o.w / 4.0, y: o.h / 4.0, w: o.w / 2.0, h: o.h / 2.0 })
+    freeze(o, p)
+    Mac.show(o.panel)
+    Mac.flush(Mac.transaction_class())
+    let shown = std.perf.now_ns()
+    let mode = Mac.string(Mac.string_class(), c"kCFRunLoopDefaultMode")
+    let photo: Option<Picture> = .None
+    while std.perf.now_ns() < shown + 1_000_000_000 {
+        if Mac.next_event(app, std.u64.MAX, Mac.soon(Mac.date_class(), 0.1), mode, true) is .Some(e) { Mac.dispatch(app, e) }
+        if photo is .None && std.perf.now_ns() > shown + 400_000_000 {
+            if take(all) is .Ok(got) { photo = .Some(got) }
+        }
+    }
+    Mac.hide(o.panel, 0)
+    Mac.flush(Mac.transaction_class())
+    std.sys.Stdio.eprintln("      capture ${ms(taken - start)}, picture handed to the screen ${ms(shown - taken)} later")
+    let .Some(got) = photo else { return say(false, "no photograph") }
+    say(write_png(got, path), "frozen screen photographed")
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } {
+    let args = std.os.args()
+    let mode = if args.len() > 0 { args[0].clone() } else { "" }
+    let failed: u64 = provide { std.Unsafe } { provide { Mac, objc.BlockSys, objc.DarwinBlockRuntime } {
+        let pool = Mac.pool_push()
+        defer Mac.pool_pop(pool)
+        match mode {
+            "--test" => proof()
+            "--show" => show_once(c"/tmp/clottr-frozen.png")
+            "--permission" => say(Mac.may_capture(), "screen recording permission")
+            "--ask" => say(Mac.ask_capture(), "screen recording permission, after asking")
+            _ => say(false, "use --test, --show, --permission or --ask")
+        }
+    } }
+    std.sys.Stdio.eprintln("RESULT: ${if failed == 0 { "all good" } else { "$failed failed" }}")
+    if failed == 0 { 0 } else { 1 }
+}
