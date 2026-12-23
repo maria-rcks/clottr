@@ -25,22 +25,6 @@ idle() {
   return ${bad:-0}
 }
 
-# The reading process by itself, started from here: what it says, how it ends, and where it is if it hangs.
-reading() {
-  start text; wait
-  me=clottr-test.app/Contents/MacOS/clottr-test
-  "$me" --read /tmp/clottr-text.png 1 say > "$logs/read-out" 2> "$logs/read-says" & r=$!
-  for _ in $(seq 1 100); do kill -0 $r 2>/dev/null || break; sleep 0.1; done
-  if kill -0 $r 2>/dev/null; then
-    echo "      after 10 s it still runs. Where it is:"
-    sample $r 1 2>/dev/null | sed -n '/Call graph/,/Total number/p' | head -60
-    kill $r 2>/dev/null; wait $r 2>/dev/null
-  else wait $r; echo "      it ended with status $?"; fi
-  echo "      on stderr:"; sed 's/^/        /' "$logs/read-says"
-  echo "      on stdout:"; sed 's/^/        /' "$logs/read-out"; echo
-  rm -f /tmp/clottr-text.png
-}
-
 if [ "${1:-}" = --test ]; then
   touch "$logs/test"
   rm -rf /tmp/clottr-check; mkdir /tmp/clottr-check
@@ -50,14 +34,11 @@ if [ "${1:-}" = --test ]; then
   for _ in $(seq 1 50); do for p in $(pgrep -x clottr); do case "$before" in *" $p "*) ;; *) own=$p;; esac; done; [ -n "$own" ] && break; sleep 0.1; done
   [ -n "$own" ] || { echo "FAIL  clottr didn't start"; exit 1; }
   idle "$own" > "$logs/idle-says" & measured=$!
-  (reading) > "$logs/reading" 2>&1 & readings=$!
   start test & tested=$!
   if pid=$(process "before the settings"); then heap -s "$pid" > "$logs/heap-before" 2>/dev/null; fi
   if pid=$(process "after the settings"); then heap -s "$pid" > "$logs/heap-after" 2>/dev/null; footprint -p "$pid" > "$logs/kinds" 2>&1; fi
   wait $tested; wait $measured; idle_ok=$?
-  wait $readings
   cat "$logs/test"
-  echo "The reading process, started by hand:"; cat "$logs/reading"
   # The same pictures again, read with zlib as most other apps do.
   python3 check-png.py /tmp/clottr-check; zlib_ok=$?; rm -rf /tmp/clottr-check
   echo "What opening the settings once leaves behind:"; python3 heap-diff.py "$logs/heap-before" "$logs/heap-after"

@@ -1,5 +1,6 @@
 /// Everything clottr calls in macOS, declared once. Behind every message stands who gets it: `-` for an
-/// object of that class, `+` for the class itself. tools/messages.py checks that.
+/// object of that class, `+` for the class itself. tools/messages.py checks that. A C function names the
+/// numbers that are addresses, and tools/functions.py compares it with the header.
 namespace clottr
 
 /// Any Objective-C object, class or Core Foundation reference. Zero is nil.
@@ -24,8 +25,8 @@ pub struct Tm { second: i32, minute: i32, hour: i32, day: i32, month: i32, year:
 
 pub shareable extern service Mac {
     // memory, time, threads
-    fn calloc(count: u64, size: u64) -> u64 = "calloc"
-    fn free(at: u64) = "free"
+    fn calloc(count: u64, size: u64) -> u64 = "calloc" // address: result
+    fn free(at: u64) = "free" // address: at
     fn drop_semaphore(s: Obj) = "dispatch_release"
     fn semaphore(start: i64) -> Obj = "dispatch_semaphore_create"
     fn signal(s: Obj) -> i64 = "dispatch_semaphore_signal"
@@ -33,17 +34,17 @@ pub shareable extern service Mac {
     fn after(start: u64, ns: i64) -> u64 = "dispatch_time"
     fn retain(o: Obj) -> Obj = "CFRetain"
     fn release(o: Obj) = "CFRelease"
-    fn pool_push() -> u64 = "objc_autoreleasePoolPush"
-    fn pool_pop(pool: u64) = "objc_autoreleasePoolPop"
+    fn pool_push() -> u64 = "objc_autoreleasePoolPush" // address: result
+    fn pool_pop(pool: u64) = "objc_autoreleasePoolPop" // address: pool
 
     // shortcuts
     fn app_target() -> Obj = "GetApplicationEventTarget"
-    fn add_handler(target: Obj, call: std.ffi.CFn<fn(Obj, Obj, u64) -> i32>, count: u64, @ptr kinds: [EventType], data: u64, mut out: u64) -> i32 = "InstallEventHandler"
+    fn add_handler(target: Obj, call: std.ffi.CFn<fn(Obj, Obj, u64) -> i32>, count: u64, @ptr kinds: [EventType], data: u64, mut out: u64) -> i32 = "InstallEventHandler" // address: data
     fn add_hotkey(code: u32, mods: u32, move id: HotKeyId, target: Obj, options: u32, mut out: u64) -> i32 = "RegisterEventHotKey"
     fn drop_hotkey(key: Obj) -> i32 = "UnregisterEventHotKey"
-    fn event_param(e: Obj, name: u32, kind: u32, actual: u64, size: u64, got: u64, mut out: HotKeyId) -> i32 = "GetEventParameter"
+    fn event_param(e: Obj, name: u32, kind: u32, actual: u64, size: u64, got: u64, mut out: HotKeyId) -> i32 = "GetEventParameter" // address: actual got
     fn set_event_param(e: Obj, name: u32, kind: u32, size: u64, value: HotKeyId) -> i32 = "SetEventParameter"
-    fn new_event(alloc: u64, class: u32, kind: u32, time: f64, flags: u32, mut out: u64) -> i32 = "CreateEvent"
+    fn new_event(alloc: u64, class: u32, kind: u32, time: f64, flags: u32, mut out: u64) -> i32 = "CreateEvent" // address: alloc
     fn send_event(e: Obj, target: Obj) -> i32 = "SendEventToEventTarget"
     @c_symbol("clottr_on_hotkey") fn on_hotkey() -> std.ffi.CFn<fn(Obj, Obj, u64) -> i32>
 
@@ -73,22 +74,22 @@ pub shareable extern service Mac {
     @objc("captureSampleBufferWithFilter:configuration:completionHandler:") fn shoot(cls: Obj, filter: Obj, config: Obj, done: objc.OnceBlock<fn(Option<Obj>, Option<Obj>) -> ()>) // +SCScreenshotManager
     fn image_of(sample: Obj) -> Option<Obj> = "CMSampleBufferGetImageBuffer"
     fn surface_of(image: Obj) -> Option<Obj> = "CVPixelBufferGetIOSurface"
-    fn lock(surface: Obj, options: u32, seed: u64) -> i32 = "IOSurfaceLock"
-    fn unlock(surface: Obj, options: u32, seed: u64) -> i32 = "IOSurfaceUnlock"
-    fn base(surface: Obj) -> u64 = "IOSurfaceGetBaseAddress"
+    fn lock(surface: Obj, options: u32, seed: u64) -> i32 = "IOSurfaceLock" // address: seed
+    fn unlock(surface: Obj, options: u32, seed: u64) -> i32 = "IOSurfaceUnlock" // address: seed
+    fn base(surface: Obj) -> u64 = "IOSurfaceGetBaseAddress" // address: result
     fn row_bytes(surface: Obj) -> u64 = "IOSurfaceGetBytesPerRow"
     fn surface_width(surface: Obj) -> u64 = "IOSurfaceGetWidth"
     fn surface_height(surface: Obj) -> u64 = "IOSurfaceGetHeight"
 
     fn ask_capture() -> bool = "CGRequestScreenCaptureAccess"
-    fn cg_image(image: Obj, options: u64, mut out: u64) -> i32 = "VTCreateCGImageFromCVPixelBuffer"
-    fn file_writer(url: Obj, kind: Obj, count: u64, options: u64) -> Option<Obj> = "CGImageDestinationCreateWithURL"
-    fn add_image(writer: Obj, image: Obj, options: u64) = "CGImageDestinationAddImage"
+    fn cg_image(image: Obj, options: u64, mut out: u64) -> i32 = "VTCreateCGImageFromCVPixelBuffer" // address: options
+    fn file_writer(url: Obj, kind: Obj, count: u64, options: u64) -> Option<Obj> = "CGImageDestinationCreateWithURL" // address: options
+    fn add_image(writer: Obj, image: Obj, options: u64) = "CGImageDestinationAddImage" // address: options
     fn finish(writer: Obj) -> bool = "CGImageDestinationFinalize"
 
-    fn data_writer(data: Obj, kind: Obj, count: u64, options: u64) -> Option<Obj> = "CGImageDestinationCreateWithData"
+    fn data_writer(data: Obj, kind: Obj, count: u64, options: u64) -> Option<Obj> = "CGImageDestinationCreateWithData" // address: options
 
-    fn new_pixels(alloc: u64, w: u64, h: u64, kind: u32, options: Obj, mut out: u64) -> i32 = "CVPixelBufferCreate"
+    fn new_pixels(alloc: u64, w: u64, h: u64, kind: u32, options: Obj, mut out: u64) -> i32 = "CVPixelBufferCreate" // address: alloc
     @c_symbol("kCVPixelBufferIOSurfacePropertiesKey") fn key_shared() -> std.ffi.Ptr<Obj>
 
     // clipboard
@@ -163,10 +164,10 @@ pub shareable extern service Mac {
     fn class_pair(parent: Obj, name: std.ffi.CStr, extra: u64) -> Obj = "objc_allocateClassPair"
     fn class_ready(cls: Obj) = "objc_registerClassPair"
     fn class_field(cls: Obj, name: std.ffi.CStr, size: u64, align: u8, kind: std.ffi.CStr) -> bool = "class_addIvar"
-    fn class_method(cls: Obj, sel: Obj, call: u64, kinds: std.ffi.CStr) -> bool = "class_addMethod"
+    fn class_method(cls: Obj, sel: Obj, call: u64, kinds: std.ffi.CStr) -> bool = "class_addMethod" // address: call
     fn sel(name: std.ffi.CStr) -> Obj = "sel_registerName"
-    fn get_field(o: Obj, name: std.ffi.CStr, mut out: u64) -> u64 = "object_getInstanceVariable"
-    fn set_field(o: Obj, name: std.ffi.CStr, value: u64) -> u64 = "object_setInstanceVariable"
+    fn get_field(o: Obj, name: std.ffi.CStr, mut out: u64) -> u64 = "object_getInstanceVariable" // address: result
+    fn set_field(o: Obj, name: std.ffi.CStr, value: u64) -> u64 = "object_setInstanceVariable" // address: value result
     @objc_class("NSObject") fn object_class() -> Obj
     @c_symbol("clottr_act") fn on_act() -> std.ffi.CFn<fn(Obj, Obj, Obj) -> ()>
     @c_symbol("clottr_use") fn on_use() -> std.ffi.CFn<fn(Obj, Obj, Obj) -> ()>
@@ -180,8 +181,8 @@ pub shareable extern service Mac {
     @c_symbol("clottr_encoded") fn on_encoded() -> std.ffi.CFn<fn(u64) -> ()>
     // Callbacks in job.blood that clottr calls itself, with an address where they take a slice.
     fn strip(px: u64, count: u64, w: u64, h: u64, row: u64, a: Spot, alpha: bool, from: u64, to: u64, raw: u64, raw_n: u64, slots: u64, slots_n: u64, tokens: u64, tokens_n: u64, out: u64, out_n: u64, piece: u64) = "clottr_strip_of"
-    fn map(at: u64, size: u64, may: i32, how: i32, file: i32, from: i64) -> u64 = "mmap"
-    fn unmap(at: u64, size: u64) -> i32 = "munmap"
+    fn map(at: u64, size: u64, may: i32, how: i32, file: i32, from: i64) -> u64 = "mmap" // address: at result
+    fn unmap(at: u64, size: u64) -> i32 = "munmap" // address: at
     fn png_at(px: u64, count: u64, w: u64, h: u64, row: u64, area: Spot, alpha: bool, scale: u64) -> u64 = "clottr_png"
     fn paint(px: u64, count: u64, w: u64, h: u64, row: u64, marks: u64, view: Spot, out: u64, out_n: u64, out_row: u64) = "clottr_paint"
     fn window_frame(px: u64, count: u64, w: u64, h: u64, row: u64, reach: u64, room: u64, room_n: u64, out: u64, out_n: u64) = "clottr_frame"
@@ -199,7 +200,7 @@ pub shareable extern service Mac {
     @c_symbol("clottr_half") fn keep_half() -> std.ffi.CFn<fn([u32], u64, u64, mut [u32]) -> ()>
     @c_symbol("clottr_clear") fn keep_clear() -> std.ffi.CFn<fn([u32], u64, u64, u64) -> bool>
     @c_symbol("clottr_unmap") fn on_unmap() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
-    fn provider_of(info: u64, at: u64, size: u64, done: std.ffi.CFn<fn(u64, u64, u64) -> ()>) -> Obj = "CGDataProviderCreateWithData"
+    fn provider_of(info: u64, at: u64, size: u64, done: std.ffi.CFn<fn(u64, u64, u64) -> ()>) -> Obj = "CGDataProviderCreateWithData" // address: info at
     fn create_surface(how: Obj) -> Option<Obj> = "IOSurfaceCreate"
     fn set_surface(s: Obj, key: Obj, value: Obj) = "IOSurfaceSetValue"
     fn space_list(space: Obj) -> Option<Obj> = "CGColorSpaceCopyPropertyList"
@@ -208,7 +209,7 @@ pub shareable extern service Mac {
     @c_symbol("kIOSurfaceBytesPerElement") fn surface_bytes() -> std.ffi.Ptr<Obj>
     @c_symbol("kIOSurfacePixelFormat") fn surface_format() -> std.ffi.Ptr<Obj>
     fn holders(o: Obj) -> i64 = "CFGetRetainCount"
-    fn apply(n: u64, queue: u64, data: u64, call: std.ffi.CFn<fn(u64, u64) -> ()>) = "dispatch_apply_f"
+    fn apply(n: u64, queue: u64, data: u64, call: std.ffi.CFn<fn(u64, u64) -> ()>) = "dispatch_apply_f" // address: queue data
     @c_symbol("clottr_strip") fn on_strip() -> std.ffi.CFn<fn(u64, u64) -> ()>
     @objc("initWithCapacity:") fn init_capacity(d: Obj, size: u64) -> Obj // -NSMutableData
     @objc("appendBytes:length:") fn append_at(d: Obj, bytes: u64, size: u64) // -NSMutableData
@@ -220,10 +221,10 @@ pub shareable extern service Mac {
     @c_symbol("clottr_snap") fn keep_snap() -> std.ffi.CFn<fn([u32], u64, u64, u64, i64, mut Spot) -> ()>
     @c_symbol("_dispatch_main_q") fn main_queue() -> std.ffi.Ptr<u8>
     fn work_queue(quality: i64, flags: u64) -> Obj = "dispatch_get_global_queue"
-    fn run_on(queue: Obj, data: u64, call: std.ffi.CFn<fn(u64) -> ()>) = "dispatch_async_f"
+    fn run_on(queue: Obj, data: u64, call: std.ffi.CFn<fn(u64) -> ()>) = "dispatch_async_f" // address: data
     fn usage(pid: i32, kind: i32, @ptr mut out: [u64]) -> i32 = "proc_pid_rusage"
-    fn local_time(seconds: i64, mut out: Tm) -> u64 = "localtime_r"
-    fn seconds_now(out: u64) -> i64 = "time"
+    fn local_time(mut seconds: i64, mut out: Tm) -> u64 = "localtime_r" // address: result
+    fn seconds_now(out: u64) -> i64 = "time" // address: out
 
     // events
     @objc_class("NSEvent") fn event_class() -> Obj
@@ -307,10 +308,11 @@ pub shareable extern service Mac {
     @objc("monospacedDigitSystemFontOfSize:weight:") fn digits(cls: Obj, size: f64, weight: f64) -> Obj // +NSFont
 
     // reading text, and the second clottr that does it
-    fn load(path: std.ffi.CStr, how: i32) -> u64 = "dlopen"
+    fn load(path: std.ffi.CStr, how: i32) -> u64 = "dlopen" // address: result
     fn class_named(name: std.ffi.CStr) -> Obj = "objc_getClass"
     @c_symbol("clottr_read") fn on_read() -> std.ffi.CFn<fn(u64) -> ()>
-    fn run_loop() = "CFRunLoopRun"
+    fn sleep_s(seconds: u32) -> u32 = "sleep"
+    @objc("terminationStatus") fn exit_status(t: Obj) -> i32 // -NSTask
     fn leave(status: i32) = "_exit"
     @objc_class("NSFileHandle") fn file_class() -> Obj
     @objc("fileHandleForWritingAtPath:") fn file_end(cls: Obj, path: Obj) -> Option<Obj> // +NSFileHandle
@@ -378,21 +380,21 @@ pub shareable extern service Mac {
     @objc("boldSystemFontOfSize:") fn bold(cls: Obj, size: f64) -> Obj // +NSFont
     @c_symbol("kCTFontAttributeName") fn key_font() -> std.ffi.Ptr<Obj>
     @c_symbol("kCTForegroundColorFromContextAttributeName") fn key_context_color() -> std.ffi.Ptr<Obj>
-    fn rich_text(alloc: u64, text: Obj, how: Obj) -> Obj = "CFAttributedStringCreate"
+    fn rich_text(alloc: u64, text: Obj, how: Obj) -> Obj = "CFAttributedStringCreate" // address: alloc
     fn text_line(rich: Obj) -> Obj = "CTLineCreateWithAttributedString"
     fn line_size(line: Obj, mut up: f64, mut down: f64, mut between: f64) -> f64 = "CTLineGetTypographicBounds"
     fn draw_line(line: Obj, on: Obj) = "CTLineDraw"
     fn gray_space() -> Obj = "CGColorSpaceCreateDeviceGray"
     fn color_space(name: Obj) -> Obj = "CGColorSpaceCreateWithName"
     fn bitmap_of_bytes(@ptr mut to: [u8], w: u64, h: u64, bits: u64, row: u64, space: Obj, info: u32) -> Option<Obj> = "CGBitmapContextCreate"
-    fn bitmap_at(to: u64, w: u64, h: u64, bits: u64, row: u64, space: Obj, info: u32) -> Option<Obj> = "CGBitmapContextCreate"
+    fn bitmap_at(to: u64, w: u64, h: u64, bits: u64, row: u64, space: Obj, info: u32) -> Option<Obj> = "CGBitmapContextCreate" // address: to
     fn fill_gray(c: Obj, gray: f64, alpha: f64) = "CGContextSetGrayFillColor"
     fn text_at(c: Obj, x: f64, y: f64) = "CGContextSetTextPosition"
     fn draw_image(c: Obj, move at: Rect, image: Obj) = "CGContextDrawImage"
-    fn whole_picture(source: Obj, index: u64, options: u64) -> Option<Obj> = "CGImageSourceCreateImageAtIndex"
-    fn pixel_data(alloc: u64, @ptr px: [u32], size: u64) -> Obj = "CFDataCreate"
+    fn whole_picture(source: Obj, index: u64, options: u64) -> Option<Obj> = "CGImageSourceCreateImageAtIndex" // address: options
+    fn pixel_data(alloc: u64, @ptr px: [u32], size: u64) -> Obj = "CFDataCreate" // address: alloc
     fn data_provider(data: Obj) -> Obj = "CGDataProviderCreateWithCFData"
-    fn new_image(w: u64, h: u64, bits: u64, all: u64, row: u64, space: Obj, info: u32, from: Obj, decode: u64, smooth: bool, intent: i32) -> Option<Obj> = "CGImageCreate"
+    fn new_image(w: u64, h: u64, bits: u64, all: u64, row: u64, space: Obj, info: u32, from: Obj, decode: u64, smooth: bool, intent: i32) -> Option<Obj> = "CGImageCreate" // address: decode
 
     // the editor
     @objc("characters") fn typed(e: Obj) -> Obj // -NSEvent
@@ -485,7 +487,7 @@ pub shareable extern service Mac {
     @objc_class("NSBitmapImageRep") fn bitmap_class() -> Obj
     @objc("imageRepWithData:") fn bitmap(cls: Obj, d: Obj) -> Option<Obj> // +NSBitmapImageRep
     @objc("TIFFRepresentation") fn tiff(b: Obj) -> Obj // -NSBitmapImageRep
-    fn picture_source(data: Obj, options: u64) -> Option<Obj> = "CGImageSourceCreateWithData"
+    fn picture_source(data: Obj, options: u64) -> Option<Obj> = "CGImageSourceCreateWithData" // address: options
     fn small_picture(source: Obj, index: u64, options: Obj) -> Option<Obj> = "CGImageSourceCreateThumbnailAtIndex"
     @c_symbol("kCGImageSourceCreateThumbnailFromImageAlways") fn key_always() -> std.ffi.Ptr<Obj>
     @c_symbol("kCGImageSourceThumbnailMaxPixelSize") fn key_most() -> std.ffi.Ptr<Obj>

@@ -2,7 +2,7 @@ namespace clottr
 
 /// With `--read PATH`, clottr only reads the text in a picture, prints it and ends.
 /// With `--wait`, clottr doesn't ask for the permission. tools/run.sh measures it like that.
-pub fn main() needs { std.sys.Env } {
+pub fn main() needs { std.sys.Env, std.sys.Stdio } {
     let args = std.os.args()
     let waits = args.len() > 0 && args[0] == "--wait"
     provide { std.Unsafe } { provide { Mac, objc.BlockSys, objc.DarwinBlockRuntime } {

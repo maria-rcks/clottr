@@ -29,3 +29,5 @@ size=$(find clottr.app -type f -exec stat -f %z {} + | awk '{s += $1} END {print
 echo "clottr.app: $size bytes, at most 600000"
 [ "$size" -le 600000 ] || { echo "FAIL  clottr.app is too large"; exit 1; }
 codesign -d -r- clottr.app 2>&1 | tail -n 1
+# Last, so that both programs are there even if a header has changed.
+python3 functions.py check functions.txt

@@ -32,6 +32,10 @@ compile() {
   python3 tools/messages.py app/sys.blood "$w/$2.txt" "$out/$2"/*.o -- "$w/$2" | sed "s/^/$2: /"
 }
 
+# C functions against the headers, here those that every Unix has. link.sh does it with Apple's.
+python3 tools/functions.py list app/sys.blood > "$out/functions.txt"
+python3 tools/functions.py check "$out/functions.txt" unix
+
 # The test program is the same package with another entry, built from a copy.
 cp -r . "$w/copy"; sed -i 's/entry: "clottr.main"/entry: "clottr.trial.main"/' "$w/copy/app/package.blood"
 compile clottr.main clottr & app=$!
@@ -42,5 +46,5 @@ cp "$w/clottr.txt" "$out/messages.txt"
 size=$(($(stat -c %s "$w/clottr") + $(stat -c %s "$out/clottr.icns")))
 echo "about $size bytes in the app, at most 600000"
 [ "$size" -le 600000 ] || { echo "FAIL  too large"; exit 1; }
-cp tools/link.sh tools/run.sh tools/messages.m tools/check-png.py tools/heap-diff.py tools/Info.plist "$out/"
+cp tools/link.sh tools/run.sh tools/messages.m tools/check-png.py tools/heap-diff.py tools/functions.py tools/Info.plist "$out/"
 du -sh "$out"

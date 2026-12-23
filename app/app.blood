@@ -433,8 +433,11 @@ pub fn toast(mut a: App, text: str) needs { Mac } {
 }
 pub fn drop_toasts(mut a: App) needs { Mac } { while a.toasts.len() > 0 { let t = a.toasts.pop() catch { std.NotFound {} => { return } }; close_toast(move t) } }
 
+pub const NO_READING: str = "macOS can't read text at the moment"
+
 /// The recognized text goes to the clipboard, and its beginning to the screen.
 priv fn text_came(mut a: App, data: Obj) needs { Mac, std.Unsafe } {
+    if data.raw == 0 { toast(mut a, NO_READING); return }
     let text = Mac.autorelease(Mac.init_text(Mac.alloc(Mac.string_class()), data, 4))
     Mac.release(data)
     let said = long_text_of(text)

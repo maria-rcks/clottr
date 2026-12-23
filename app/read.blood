@@ -12,12 +12,18 @@ priv struct Wanted { path: Obj, breaks: u64, say: u64 }
 
 /// What `--read` does: reads the picture at `path`, prints the text and ends. The work happens on another
 /// thread, because parts of macOS wait for the main one.
-pub fn read_and_end(path: str, breaks: bool, say: bool) needs { Mac, std.Unsafe } {
+pub fn read_and_end(path: str, breaks: bool, say: bool) needs { Mac, std.Unsafe, std.sys.Stdio } {
     let slot = Mac.calloc(1, std.mem.size_of<Wanted>())
     std.ffi.MutPtr.from_raw<Wanted>(slot).write(Wanted { path: Mac.retain(ns(path)), breaks: if breaks { 1 } else { 0 }, say: if say { 1 } else { 0 } })
     Mac.run_on(Mac.work_queue(25, 0), slot, Mac.on_read())
-    Mac.run_loop()
+    // The work ends the process. If macOS doesn't answer, this does.
+    let _ = Mac.sleep_s(5)
+    step(say, std.perf.now_ns() - 5_000_000_000, "macOS doesn't answer")
+    Mac.leave(NO_ANSWER)
 }
+
+/// How the reading process ends when macOS doesn't answer in time.
+const NO_ANSWER: i32 = 3
 
 @c_fn("clottr_read")
 pub fn read_aside(slot: u64) {
@@ -125,8 +131,10 @@ pub fn listen_to(slot: u64) {
         let text = Mac.retain(Mac.read_to_end(r.out))
         Mac.wait_exit(r.task)
         let _ = Mac.remove_file(Mac.files(Mac.files_class()), r.path, 0)
-        Mac.release(r.task)
         Mac.release(r.path)
+        // Without an answer there is no text, not even an empty one.
+        if Mac.exit_status(r.task) == NO_ANSWER { Mac.release(text); text = Obj { raw: 0 } }
+        Mac.release(r.task)
         std.ffi.MutPtr.from_raw<Reading>(slot).write(Reading { out: text, ..r })
         Mac.release(r.out)
         Mac.run_on(Obj { raw: Mac.main_queue().raw() }, slot, Mac.on_heard())
