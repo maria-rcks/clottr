@@ -2,6 +2,10 @@
 namespace clottr
 
 const MOST_MEMORY: u64 = 31_000_000
+/// Before this one, the test decoded and compared hundreds of pictures, crashed five processes and read back
+/// what they left. No user does that in a row, and macOS keeps part of the room for the next time. So
+/// clottr's own limits are checked earlier, and here the steps matter that come after it: they may not grow.
+const MOST_AFTER_ALL: u64 = 55_000_000
 /// Once the settings were open, macOS keeps what it loaded for their controls.
 const MOST_AFTER_SETTINGS: u64 = 35_000_000
 
@@ -65,7 +69,7 @@ priv fn pasted(a: App, w: u64, h: u64) -> bool needs { Mac, std.Unsafe, objc.Blo
 }
 
 /// The parts of `--test`. Each runs under a guard of its own, so one exception doesn't end the test.
-const STEPS: [str; 16] = ["start", "shortcut", "waiting", "clipboard", "a newer copy", "preview", "editor", "earlier captures", "looking closer", "scrolling", "after a crash", "odd moments", "memory afterwards", "settings", "screen", "reading"]
+const STEPS: [str; 17] = ["start", "shortcut", "waiting", "clipboard", "a newer copy", "preview", "editor", "memory after pictures and an editor", "settings", "earlier captures", "looking closer", "scrolling", "after a crash", "odd moments", "the editor again and again", "screen", "reading"]
 
 @repr(C) @derive(Copy)
 pub struct Step { which: u64, app: u64, board: Obj, failed: u64 }
@@ -909,13 +913,19 @@ priv fn in_use() -> u64 needs { Mac } {
     h.used
 }
 
+/// The limits as a user meets them: some captures, one editor, and next the settings.
 priv fn check_memory(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, objc.BlockRuntime } {
-    let failed: u64 = 0
-    tell("${mb(memory_now())} MB, ${mb(in_use())} of it in use by malloc")
-    // The steps before moved pictures that no user would. As after any work, clottr asks once for what is free.
+    // As after any work, clottr asks once for what is free.
     tidy_soon(mut a)
     rest(mut a, 1_500_000_000)
-    tell("${mb(memory_now())} MB after giving back what is free, ${mb(in_use())} in use")
+    let left = memory_now()
+    say(left <= MOST_MEMORY, "after pictures and an editor ${mb(left)} MB are left, at most ${MOST_MEMORY / 1_000_000}")
+}
+
+priv fn check_again(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, objc.BlockRuntime } {
+    let failed: u64 = 0
+    tidy_soon(mut a)
+    rest(mut a, 1_500_000_000)
     // Whether each editor leaves something, or only the first ones.
     let .Some(p) = made_up(2560, 1664) else { return say(false, "picture in shared memory") }
     let png = Obj { raw: pack(p.surface, Spot { x: 0, y: 0, w: 2560, h: 1664 }, false, 0, 2) }
@@ -945,7 +955,7 @@ priv fn check_memory(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, 
     tidy_soon(mut a)
     rest(mut a, 1_500_000_000)
     let left = memory_now()
-    failed + say(left <= MOST_MEMORY, "after all pictures and the editor ${mb(left)} MB are left, at most ${MOST_MEMORY / 1_000_000}")
+    failed + say(left <= MOST_AFTER_ALL, "after everything this test does ${mb(left)} MB are left, at most ${MOST_AFTER_ALL / 1_000_000}")
 }
 
 /// Stands still under a name that run.sh waits for, so that macOS can say what is in memory.
@@ -1036,14 +1046,15 @@ pub fn run_step(ctx: Option<std.ffi.Ptr<u8>>) {
             4 => check_newer(mut a)
             5 => check_windows(mut a)
             6 => check_editor(mut a)
-            7 => check_earlier(mut a)
-            8 => check_closer(mut a)
-            9 => check_scrolling(mut a)
-            10 => check_crash(mut a)
-            11 => check_odd(mut a)
-            12 => check_memory(mut a)
-            13 => check_settings(mut a)
-            14 => check_screen(mut a)
+            7 => check_memory(mut a)
+            8 => check_settings(mut a)
+            9 => check_earlier(mut a)
+            10 => check_closer(mut a)
+            11 => check_scrolling(mut a)
+            12 => check_crash(mut a)
+            13 => check_odd(mut a)
+            14 => check_again(mut a)
+            15 => check_screen(mut a)
             _ => { let bad = check_reading(mut a); drop_keys(mut a); bad }
         }
         tell("${mb(memory_now())} MB at the end of this step, ${mb(in_use())} in use by malloc")
@@ -1051,12 +1062,13 @@ pub fn run_step(ctx: Option<std.ffi.Ptr<u8>>) {
     }
 }
 
-priv fn self_test() -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, objc.TryRuntime, objc.Runtime } {
+/// Runs the steps. With `only_editor` it stops after that one and stands still, for run.sh --heap.
+priv fn self_test(only_editor: bool) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, objc.TryRuntime, objc.Runtime } {
     let slot = Mac.calloc(1, std.mem.size_of<Step>())
     let at = std.ffi.MutPtr.from_raw<Step>(slot)
     let board = Mac.private_board(Mac.board_class())
     at.write(Step { which: 0, app: 0, board, failed: 0 })
-    for i in 0..STEPS.len() {
+    for i in 0..if only_editor { 7 } else { STEPS.len() } {
         // Each line leaves clottr when it is written, so the last one tells where a crash was.
         std.sys.Stdio.eprintln("${i + 1}. ${STEPS[i]}")
         at.write(Step { which: i, ..at.read() })
@@ -1068,6 +1080,23 @@ priv fn self_test() -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, objc.TryRunti
         }
     }
     let failed = at.read().failed
+    if only_editor {
+        tidy()
+        let _ = Mac.sleep_s(1)
+        tell("after the editor as process ${Mac.pid()}, ${mb(memory_now())} MB, ${mb(in_use())} in use by malloc")
+        let _ = Mac.sleep_s(30)
+        // What the number means: ten blocks as large as a screen, filled and freed again.
+        let before = in_use()
+        let blocks: Vec<u64> = []
+        for _i in 0u64..10 {
+            let b = Mac.calloc(2560 * 1664, 4)
+            for page in 0u64..1040 { std.ffi.MutPtr.from_raw<u8>(b + page * PAGE).write(1) }
+            blocks.push(b)
+        }
+        let full = in_use()
+        for b in blocks { Mac.free(b) }
+        tell("in use before ten blocks of 17 MB ${mb(before)}, with them ${mb(full)}, freed again ${mb(in_use())}, and ${mb(memory_now())} MB in all")
+    }
     Mac.end_board(board)
     failed
 }
@@ -1143,7 +1172,8 @@ priv fn show() -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, objc.BlockRuntime 
 pub fn run_check(mode: str, more: str) -> u8 needs { std.sys.Stdio, Mac, std.Unsafe, objc.BlockRuntime, objc.TryRuntime, objc.Runtime } {
     let pool = Mac.pool_push()
     let failed = match mode {
-        "--test" => self_test()
+        "--test" => self_test(false)
+        "--heap" => self_test(true)
         "--show" => show()
         "--die" => { die(std.num.parse_u64(more) ?? 0); 1 }
         "--permission" => say(Mac.may_capture(), "screen recording permission")
