@@ -14,6 +14,9 @@ Press **⇧⌘S**, drag, and paste. The picture is on the clipboard when the mou
 | Z | ten times larger |
 | L | lens on or off |
 | T | read the text or QR code in the selection instead |
+| C | the color under the pointer, with Shift that of text, with Option the average. Drag to compare two |
+| M | the distance between the edges around the pointer |
+| P | pin the selection above all windows |
 | Space before dragging | choose a window |
 | Return | the whole screen |
 | Escape | never mind |
@@ -22,7 +25,7 @@ A click on the small preview opens the editor. So does a picture from the menu, 
 
 | In the editor | |
 |---|---|
-| Letters | tools: V C A L R O P H T N B X E S, filled F G, only text M, detail D |
+| Letters | tools: V C A L R O P H T N B X E S, filled F G, only text M, detail D, ruler U |
 | Shift | straight lines, squares |
 | Option | snap to edges in the picture |
 | Command | snap to nothing |
@@ -32,8 +35,12 @@ A click on the small preview opens the editor. So does a picture from the menu, 
 | ⌘D, arrows, Delete | duplicate, move, remove a mark |
 | ⌘R, ⌘L | turn right, left |
 | ⌘T | read the text in it |
+| ⌘N | add another capture |
+| ⌘P | pin it above all windows |
 | ⌘H | half size |
 | ⌘0, ⌘1, ⌘+, ⌘- | full size, all of it, larger, smaller |
+
+A pinned picture moves when you drag it, scrolling resizes it, scrolling with Option makes it see-through, and a double click closes it.
 
 Earlier captures are kept only if you switch that on. A kept original still shows what you blurred.
 

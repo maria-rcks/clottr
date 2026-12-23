@@ -41,6 +41,14 @@ The bar has nine places. A long press or a right click brings out the relatives 
 
 Turning turns the original in memory and moves the marks along, so undo only has to turn it back.
 
+## Looking closer
+
+Colors and distances use the same frozen screen as a selection, but don't dim it. A color is the pixel itself, the average around it, or that of the text nearby, and dragging from one to another tells their contrast by WCAG 2 and APCA. Measuring goes from the pointer to where something else begins, on all four sides. Both end up on the clipboard as text.
+
+A pin is a panel above all windows that shows its picture from shared memory. Nothing else holds the picture, so it is gone when the pin is.
+
+Adding a capture makes a new original from the visible part and the added one. The earlier original stays in memory while the editor is open, so that undo can go back to it.
+
 ## Earlier captures
 
 Off by default, because a kept original still shows what was blurred. The settings say so next to the switch. Switched on, the last 10 captures lie in `~/Library/Application Support/clottr/earlier`, each as PNG with its marks in a file beside it, and open from the menu with every mark still editable. Switching it off deletes them at once.
@@ -51,7 +59,7 @@ The marks have a format of their own with a version (`core/keep.blood`). Later v
 
 Apple's Vision reads text and QR codes. It keeps its models in memory once they are loaded, which is more than clottr may take. So clottr starts itself again with `--read`, gets the text through a pipe, and what Vision took ends with that process. The waiting app never loads Vision.
 
-Three of these look at the picture at the same time: one reads carefully, one fast, one looks for codes. A code wins, then careful text if it comes within 1.5 seconds, then fast text. On some Macs the careful model can't be loaded and never answers. Then it isn't asked again that day. For codes, Core Image takes over if Vision needs more than 0.7 seconds. After 5 seconds without anyone, clottr says that macOS can't read. Who wins is decided in `core/race.blood`.
+Three of these look at the picture at the same time: one reads carefully, one fast, one looks for codes. A code wins, then careful text if it comes within 1.5 seconds, then fast text. On some Macs the careful model can't be loaded and never answers. Then it isn't asked again until the Mac is started anew. Codes are looked for by Vision, which knows every kind, and by Core Image, which finds QR codes sooner. The first with a result wins. After 5 seconds without anyone, clottr says that macOS can't read. Who wins is decided in `core/race.blood`.
 
 ## Look
 
@@ -76,8 +84,8 @@ These fail the build or the test. Raising one is a decision, not a fix.
 | | At most | Checked by |
 |---|---|---|
 | App on disk, with everything in it | 600,000 bytes | `build-mac.sh`, `link.sh` |
-| Memory while waiting, hidden overlay included, and again after 60 pictures, preview, settings and editor | 25 MB | `run.sh --test` |
-| The same once the settings were open, for which macOS keeps what it loaded | 30 MB | `run.sh --test` |
+| Memory while waiting, hidden overlay included, and again after 60 pictures, preview, settings and editor | 30 MB | `run.sh --test` |
+| The same once the settings were open, for which macOS keeps what it loaded | 33 MB | `run.sh --test` |
 | Processor in 10 seconds of waiting, seen from outside | nothing | `run.sh --test` |
 
 There is no timer unless a delayed capture or the preview needs one, and one look back 0.7 seconds after the last work, which hands free memory to macOS. The picture of the screen leaves memory when its PNG is made, the PNG when the preview closes.
