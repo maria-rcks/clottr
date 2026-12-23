@@ -1,0 +1,70 @@
+/// Earlier captures, kept only for those who switch it on. Each is the original as PNG and, once there
+/// are any, its marks next to it. Everything lies in clottr's own folder and goes when the switch does.
+namespace clottr
+
+/// `~/Library/Application Support/clottr/earlier`, or a folder of the test's.
+pub fn earlier_folder(quiet: bool) -> str needs { Mac, std.Unsafe } {
+    if quiet { return "${drop_folder()}-earlier" }
+    let all = Mac.folders(14, 1, true)
+    if Mac.count(all) == 0 { "" } else { "${text_of(Mac.at(all, 0))}/clottr/earlier" }
+}
+
+/// The names of the kept captures without their ending, the latest first. Only names that clottr gives.
+pub fn earlier_names(folder: str) -> Vec<str> needs { Mac, std.Unsafe } {
+    let out: Vec<str> = []
+    let .Some(list) = Mac.list_folder(Mac.files(Mac.files_class()), ns(folder), 0) else { return out }
+    for i in 0..Mac.count(list) {
+        let name = text_of(Mac.at(list, i))
+        if name.starts_with("clottr ") && name.ends_with(".png") { out.push(name[0..name.len() - 4].clone()) }
+    }
+    out.sort()
+    out.reverse()
+    out
+}
+
+priv fn forget(folder: str, name: str) needs { Mac } {
+    let files = Mac.files(Mac.files_class())
+    for ending in ["png", "marks"] { let _ = Mac.remove_file(files, ns("$folder/$name.$ending"), 0) }
+}
+
+/// Deletes all but the latest `most`.
+pub fn forget_older(folder: str, most: u64) needs { Mac, std.Unsafe } {
+    let names = earlier_names(folder)
+    for i in 0..names.len() { if i >= most { forget(folder, names[i]) } }
+}
+
+/// Keeps an original and returns its path without the ending, or nothing if it couldn't be written.
+pub fn keep_original(png: Obj, folder: str) -> str needs { Mac, std.Unsafe } {
+    let files = Mac.files(Mac.files_class())
+    if folder.is_empty() || !Mac.make_folder(files, ns(folder), true, 0, 0) && !Mac.exists(files, ns(folder)) { return "" }
+    let name = core.file_name("clottr {date} {time}", moment(), 0, 0, "")
+    for n in 1u64..100 {
+        // Two in the same second still sort by their time.
+        let path = "$folder/$name ${if n < 10 { "0" } else { "" }}$n"
+        if Mac.exists(files, ns("$path.png")) { continue }
+        if !Mac.write_file(png, ns("$path.png"), true) { return "" }
+        forget_older(folder, core.KEPT)
+        return path
+    }
+    ""
+}
+
+/// Writes the marks next to the original, as long as that is still there.
+pub fn keep_marks(path: str, s: core.State) needs { Mac } {
+    if path.is_empty() || !Mac.exists(Mac.files(Mac.files_class()), ns("$path.png")) { return }
+    let bytes = s.kept()
+    let _ = Mac.write_file(Mac.data_of(Mac.data_class(), bytes, bytes.len()), ns("$path.marks"), true)
+}
+
+@c_fn("clottr_marks")
+pub fn marks_from(bytes: [u8], w: u64, h: u64) -> u64 {
+    match core.state_from(bytes, core.Shape { w, h, row: w }) { .Some(s) => std.hot.box_new<core.State>(move s), .None => 0 }
+}
+
+/// The marks that belong to an original of `w` by `h` pixels.
+pub fn marks_for(path: str, w: u64, h: u64) -> Option<core.State> needs { Mac } {
+    let .Some(d) = Mac.data_file(Mac.data_class(), ns("$path.marks")) else { return .None }
+    if Mac.length(d) == 0 { return .None }
+    let box = Mac.read_marks(Mac.bytes(d), Mac.length(d), w, h)
+    if box == 0 { .None } else { .Some(std.hot.box_into_inner<core.State>(box)) }
+}

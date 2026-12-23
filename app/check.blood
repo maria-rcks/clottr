@@ -65,7 +65,7 @@ priv fn pasted(a: App, w: u64, h: u64) -> bool needs { Mac, std.Unsafe } {
 }
 
 /// The parts of `--test`. Each runs under a guard of its own, so one exception doesn't end the test.
-const STEPS: [str; 11] = ["start", "shortcut", "waiting", "clipboard", "a newer copy", "preview", "editor", "memory afterwards", "settings", "screen", "reading"]
+const STEPS: [str; 12] = ["start", "shortcut", "waiting", "clipboard", "a newer copy", "preview", "editor", "earlier captures", "memory afterwards", "settings", "screen", "reading"]
 
 @repr(C) @derive(Copy)
 pub struct Step { which: u64, app: u64, board: Obj, failed: u64 }
@@ -510,6 +510,48 @@ priv fn check_screen(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, 
     failed
 }
 
+/// Keeps captures in a folder of its own, reopens one with its marks, and switches it off again.
+priv fn check_earlier(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, objc.BlockRuntime } {
+    let pool = Mac.pool_push()
+    defer Mac.pool_pop(pool)
+    let folder = earlier_folder(true)
+    forget_older(folder, 0)
+    a.prefs.copy = true
+    a.prefs.preview = false
+    let area = core.Area { x: 200, y: 200, w: 1200, h: 800 }
+    let whole = whole_of(a)
+    for round in 0u64..13 {
+        // The first goes with the switch off and must not be kept.
+        a.prefs.keep = round > 0
+        let .Some(p) = made_up(whole.w.to_u64(), whole.h.to_u64()) else { return say(false, "picture in shared memory") }
+        send_off(mut a, p, 0, area, false, std.perf.now_ns())
+        let _ = await_job(mut a)
+        if round == 0 && earlier_names(folder).len() != 0 { return say(false, "a capture was kept with the switch off") }
+    }
+    let failed = say(earlier_names(folder).len() == core.KEPT, "${earlier_names(folder).len()} of 12 captures kept, none with the switch off")
+    open_earlier(mut a, 0)
+    if a.editors.len() != 1 { return failed + say(false, "an earlier capture opens") }
+    let none: Vec<u64> = []
+    a.editors[0].tool = .Draw(.Arrow)
+    let _ = drag_mouse(mut a, 300.0, 200.0, 200.0, 90.0, mut none)
+    let _ = await_job(mut a)
+    let went = turn_picture(mut a.editors[0], 1)
+    after_edit(mut a, 0, went)
+    let _ = await_job(mut a)
+    let before = a.editors[0].edit.now.clone()
+    let _ = close_first(mut a)
+    open_earlier(mut a, 0)
+    if a.editors.len() != 1 { return failed + say(false, "it opens again") }
+    failed += say(a.editors[0].edit.now == before && before.marks.len() == 1 && before.turns == 1, "reopened with its arrow, turned as it was")
+    // The clipboard still has the picture of before, which has to be what the editor shows now.
+    let wrong = pasted_wrong(mut a)
+    failed += say(wrong is .None, "and looks the same: ${wrong ?? "pixel by pixel"}")
+    let _ = close_first(mut a)
+    a.prefs.keep = false
+    forget_older(folder, 0)
+    failed + say(earlier_names(folder).len() == 0, "all deleted when it is switched off")
+}
+
 priv fn check_memory(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, objc.BlockRuntime } {
     rest(mut a, 1_500_000_000)
     let left = memory_now()
@@ -530,7 +572,7 @@ priv fn use_settings(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, 
     if a.settings.len() != 1 { return say(false, "settings") }
     let failed: u64 = 0
     if a.settings[0].controls.len() != core.SET_LOGIN + 1 || Mac.is_visible(a.settings[0].window) { failed += say(false, "settings built and hidden") }
-    for i in [core.SET_COPY, core.SET_PREVIEW, core.SET_EDITOR, core.SET_SAVE, core.SET_HALF, core.SET_SHADOW] {
+    for i in [core.SET_COPY, core.SET_PREVIEW, core.SET_EDITOR, core.SET_SAVE, core.SET_HALF, core.SET_SHADOW, core.SET_KEEP] {
         let c = a.settings[0].controls[i]
         for round in 1u64..=2 {
             let was = switch_of(a.prefs, i)
@@ -561,7 +603,7 @@ priv fn use_settings(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, 
 }
 
 priv fn switch_of(p: Prefs, i: u64) -> bool {
-    if i == core.SET_COPY { p.copy } else if i == core.SET_PREVIEW { p.preview } else if i == core.SET_EDITOR { p.editor } else if i == core.SET_SAVE { p.save } else if i == core.SET_HALF { p.half } else { p.shadow }
+    if i == core.SET_COPY { p.copy } else if i == core.SET_PREVIEW { p.preview } else if i == core.SET_EDITOR { p.editor } else if i == core.SET_SAVE { p.save } else if i == core.SET_HALF { p.half } else if i == core.SET_KEEP { p.keep } else { p.shadow }
 }
 
 /// The settings come last, because macOS keeps something once they were open. Four times tell whether
@@ -604,9 +646,10 @@ pub fn run_step(ctx: Option<std.ffi.Ptr<u8>>) {
             4 => check_newer(mut a)
             5 => check_windows(mut a)
             6 => check_editor(mut a)
-            7 => check_memory(mut a)
-            8 => check_settings(mut a)
-            9 => check_screen(mut a)
+            7 => check_earlier(mut a)
+            8 => check_memory(mut a)
+            9 => check_settings(mut a)
+            10 => check_screen(mut a)
             _ => { let bad = check_reading(mut a); drop_keys(mut a); bad }
         }
         at.write(Step { app: std.hot.box_new<App>(move a), failed: s.failed + failed, ..s })

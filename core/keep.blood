@@ -1,0 +1,95 @@
+/// The marks of a kept capture as bytes. Later versions have to read what earlier ones wrote: numbers
+/// that stand for something never change their meaning, and anything new raises the version.
+namespace core
+
+const SIGNATURE: [u8; 6] = b"clottr"
+const VERSION: u8 = 1
+/// How many captures are kept.
+pub const KEPT: u64 = 10
+
+priv fn number_of(k: Kind) -> u8 {
+    match k { .Arrow => 1, .Line => 2, .Box => 3, .Circle => 4, .Pen => 5, .Marker => 6, .Text => 7, .Step => 8, .Blur => 9, .Pixelate => 10, .Erase => 11, .Spotlight => 12, .Detail => 13 }
+}
+priv fn kind_of(n: u8) -> Option<Kind> {
+    match n { 1 => .Some(.Arrow), 2 => .Some(.Line), 3 => .Some(.Box), 4 => .Some(.Circle), 5 => .Some(.Pen), 6 => .Some(.Marker), 7 => .Some(.Text), 8 => .Some(.Step), 9 => .Some(.Blur), 10 => .Some(.Pixelate), 11 => .Some(.Erase), 12 => .Some(.Spotlight), 13 => .Some(.Detail), _ => .None }
+}
+
+priv fn put_pt(mut out: Vec<u8>, p: Pt) { out.push_u32_le(p.x.to_bits()); out.push_u32_le(p.y.to_bits()) }
+
+/// Letters aren't written. Whoever opens the marks draws them again.
+pub fn State.kept(s: State) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.push_bytes(SIGNATURE)
+    out.push(VERSION)
+    for v in [s.crop.x, s.crop.y, s.crop.w, s.crop.h] { out.push_u32_le(v.to_u32()) }
+    out.push(s.turns.to_u8())
+    out.push(if s.half { 1 } else { 0 })
+    match s.backdrop {
+        .Some(b) => { out.push(1); out.push_u32_le(b.pad.to_u32()); out.push_u32_le(b.radius.to_bits()); out.push_u32_le(b.from); out.push_u32_le(b.to) }
+        .None => out.push(0)
+    }
+    out.push_u32_le(s.marks.len().to_u32())
+    for m in s.marks {
+        out.push(number_of(m.kind))
+        put_pt(mut out, m.a)
+        put_pt(mut out, m.b)
+        put_pt(mut out, m.bend)
+        out.push_u32_le(m.color)
+        out.push_u32_le(m.size.to_bits())
+        out.push(if m.filled { 1 } else { 0 })
+        out.push_u32_le(m.number)
+        out.push_u32_le(m.text.len().to_u32())
+        out.push_bytes(m.text)
+        out.push_u32_le(m.path.len().to_u32())
+        for p in m.path { put_pt(mut out, p) }
+    }
+    out
+}
+
+/// A number from a file that may be broken: finite, and not absurdly far away.
+priv fn sound(bits: u32) -> Option<f32> {
+    let v = std.f32.from_bits(bits)
+    if v > -1000000.0 && v < 1000000.0 { .Some(v) } else { .None }
+}
+priv fn take_pt(mut r: std.bytes.Reader) -> Option<Pt> {
+    let x = sound(r.u32_le()?)?
+    .Some(Pt { x, y: sound(r.u32_le()?)? })
+}
+
+/// The marks for a picture of `shape` before any turning, or nothing if the bytes make no sense.
+pub fn state_from(bytes: [u8], shape: Shape) -> Option<State> {
+    let r = std.bytes.Reader.new(bytes)
+    if r.take(6)? != SIGNATURE || r.u8()? != VERSION { return .None }
+    let crop = Area { x: r.u32_le()?.to_i64(), y: r.u32_le()?.to_i64(), w: r.u32_le()?.to_i64(), h: r.u32_le()?.to_i64() }
+    let turns = r.u8()?.to_u64()
+    if turns > 3 { return .None }
+    let half = r.u8()? == 1
+    let backdrop: Option<Backdrop> = .None
+    if r.u8()? == 1 {
+        let b = Backdrop { pad: r.u32_le()?.to_i64(), radius: sound(r.u32_le()?)?, from: r.u32_le()? & 0xff_ffff, to: r.u32_le()? & 0xff_ffff }
+        if b.pad > 2000 || b.radius < 0.0 { return .None }
+        backdrop = .Some(b)
+    }
+    let limit = if turns % 2 == 0 { shape.area() } else { Area { x: 0, y: 0, w: shape.h.to_i64(), h: shape.w.to_i64() } }
+    let crop = crop.within(limit)
+    if crop.is_empty() { return .None }
+    let marks: Vec<Mark> = []
+    for _i in 0..r.u32_le()? {
+        let kind = kind_of(r.u8()?)?
+        let m = Mark.new(kind, take_pt(mut r)?, 0, 1.0)
+        m.b = take_pt(mut r)?
+        m.bend = take_pt(mut r)?
+        m.color = r.u32_le()? & 0xff_ffff
+        m.size = sound(r.u32_le()?)?
+        if m.size < 0.5 || m.size > 5000.0 { return .None }
+        m.filled = r.u8()? == 1
+        m.number = r.u32_le()?
+        let long = r.u32_le()?.to_u64()
+        m.text = std.text.from_utf8_lossy(r.take(long)?)
+        m.path = []
+        for _p in 0..r.u32_le()? { m.path.push(take_pt(mut r)?) }
+        if kind is .Pen | .Marker && m.path.len() == 0 { return .None }
+        marks.push(move m)
+    }
+    .Some(State { marks: move marks, crop, backdrop, half, turns })
+}

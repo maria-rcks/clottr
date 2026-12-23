@@ -30,6 +30,8 @@ pub struct Editor {
     down: Spot2, guide_x: Option<f32>, guide_y: Option<f32>
     /// The field for typing, while there is one, and where its text goes.
     field: Option<Obj>, field_at: core.Pt
+    /// Where the original is kept, without the ending, or empty.
+    kept: str
     /// Whether the clipboard still lacks the latest change.
     stale: bool, quiet: bool, opened: u64
 }
@@ -90,7 +92,7 @@ pub fn open_editor(png: Obj, free: Rect, scale: f64, hand: Obj, quiet: bool) -> 
         window, view, hand, root, ground, paper, frame, knobs, guides, bar, lights: [], tiles: [],
         base, original, turned: 0, free_color: .None, edit: core.Edit.of(shape, clear), glass: core.Glass { x: 0.0, y: 0.0, zoom: 1.0 }, w: a.w, h: a.h, scale,
         tool: .Draw(.Arrow), color: 0, size: 1, fronts: [0, 1, 2, 4, 6, 8, 9, 10, 13], pressed: .None, out: .None, shelf, drag: .Nothing, from: core.Pt { x: 0.0, y: 0.0 }, last: core.Pt { x: 0.0, y: 0.0 }, crop: .None, down: Spot2 { x: 0.0, y: 0.0 }, guide_x: .None, guide_y: .None,
-        field: .None, field_at: core.Pt { x: 0.0, y: 0.0 }, stale: false, quiet, opened: std.perf.now_ns(),
+        field: .None, field_at: core.Pt { x: 0.0, y: 0.0 }, kept: "", stale: false, quiet, opened: std.perf.now_ns(),
     }
     lay_tiles(mut e)
     refit(mut e)
@@ -135,6 +137,14 @@ pub fn turn_picture(mut e: Editor, quarters: u64) -> Outcome needs { Mac, std.Un
     e.stale = true
     all_again(mut e)
     .Changed
+}
+
+/// Puts the marks of an earlier time back. They are the state to begin with, so undo stops there.
+pub fn restore(mut e: Editor, move s: core.State) needs { Mac, std.Unsafe } {
+    e.edit.now = move s
+    for i in 0..e.edit.now.marks.len() { let m = e.edit.now.marks[i].clone(); write(mut m); e.edit.now.marks[i] = move m }
+    follow_turns(mut e)
+    all_again(mut e)
 }
 
 /// The color in hand.

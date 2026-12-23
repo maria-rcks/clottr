@@ -35,6 +35,13 @@ pub fn open_settings(prefs: Prefs, hand: Obj, quiet: bool) -> Settings needs { M
         let c = match line.control {
             // Never shown, only there to keep the numbers.
             .Hidden => Mac.label(Mac.field_class(), ns(""))
+            .Note => {
+                let n = Mac.label(Mac.field_class(), ns(line.text))
+                Mac.set_font(n, Mac.plain(Mac.font_class(), 11.0))
+                Mac.set_text_color(n, Mac.faint(Mac.color_class()))
+                Mac.set_hidden(n, !prefs.keep)
+                n
+            }
             .Keys => Mac.push_button(Mac.button_class(), ns(prefs.keys[i].text()), hand, act)
             .Folder => Mac.push_button(Mac.button_class(), ns(folder_name(prefs.folder)), hand, act)
             .Text => {
@@ -54,12 +61,13 @@ pub fn open_settings(prefs: Prefs, hand: Obj, quiet: bool) -> Settings needs { M
             .Check => {
                 let k = Mac.check_box(Mac.button_class(), ns(line.text), hand, act)
                 let state = if i == core.SET_COPY { prefs.copy } else if i == core.SET_PREVIEW { prefs.preview } else if i == core.SET_EDITOR { prefs.editor }
-                    else if i == core.SET_SAVE { prefs.save } else if i == core.SET_HALF { prefs.half } else if i == core.SET_SHADOW { prefs.shadow } else if i == core.SET_BREAKS { prefs.breaks } else { login_is_on() }
+                    else if i == core.SET_SAVE { prefs.save } else if i == core.SET_HALF { prefs.half } else if i == core.SET_SHADOW { prefs.shadow } else if i == core.SET_BREAKS { prefs.breaks } else if i == core.SET_KEEP { prefs.keep } else { login_is_on() }
                 Mac.set_state(k, on(state))
                 k
             }
         }
-        Mac.set_frame(c, place)
+        // The note stands under the words of its switch.
+        Mac.set_frame(c, if line.control is .Note { Rect { x: place.x + 18.0, ..place } } else { place })
         if !(line.control is .Hidden) { Mac.add_view(view, c) }
         controls.push(c)
         i += 1
@@ -93,6 +101,11 @@ pub fn change_setting(s: Settings, i: u64, mut prefs: Prefs) needs { Mac, std.Un
     if i == core.SET_HALF { prefs.half = Mac.state(c) == 1; keep_switch(prefs.store, "half", prefs.half) }
     if i == core.SET_SHADOW { prefs.shadow = Mac.state(c) == 1; keep_switch(prefs.store, "shadow", prefs.shadow) }
     if i == core.SET_BREAKS { prefs.breaks = Mac.state(c) == 1; keep_switch(prefs.store, "breaks", prefs.breaks) }
+    if i == core.SET_KEEP {
+        prefs.keep = Mac.state(c) == 1
+        keep_switch(prefs.store, "keep", prefs.keep)
+        Mac.set_hidden(s.controls[core.SET_KEEP_NOTE], !prefs.keep)
+    }
     if i == core.SET_FORMAT { prefs.format = Mac.chosen(c); keep(prefs.store, "format", "${prefs.format}") }
     if i == core.SET_NAME { read_name(s, mut prefs) }
     if i == core.SET_LOGIN {

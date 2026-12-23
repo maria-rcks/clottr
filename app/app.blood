@@ -10,6 +10,7 @@ const DO_SETTINGS: u64 = 5
 const DO_QUIT: u64 = 6
 const DO_OPEN: u64 = 7
 const DO_PASTE: u64 = 8
+pub const EARLIER: u64 = 100
 pub const DO_READ: u64 = 9
 /// What the five shortcuts do.
 const SHORTCUTS: [u64; 5] = [DO_AREA, DO_WINDOW, DO_SCREEN, DO_AGAIN, DO_READ]
@@ -93,18 +94,41 @@ priv fn quiet_store() -> Obj needs { Mac } {
 }
 
 /// Registers the shortcuts and writes them into the menu.
-pub fn take_keys(mut a: App) needs { Mac } {
+pub fn take_keys(mut a: App) needs { Mac, std.Unsafe } {
     drop_keys(mut a)
     for i in 0u64..5 {
         if !a.prefs.keys[i].set { continue }
         if register((i + 1).to_u32(), a.prefs.keys[i].code, a.prefs.keys[i].carbon()) is .Ok(k) { a.hotkeys.push(k) }
     }
+    take_menu(mut a)
+}
+
+/// Writes the menu, with the shortcuts and the earlier captures of this moment.
+pub fn take_menu(mut a: App) needs { Mac, std.Unsafe } {
     if a.quiet { return }
     let menu = Mac.new(Mac.menu_class())
-    for (name, tag) in [("Area", DO_AREA), ("Window", DO_WINDOW), ("Screen", DO_SCREEN), ("Same Area", DO_AGAIN), ("Read Text", DO_READ), ("Screen in 3 Seconds", DO_LATER), ("", 0), ("Open…", DO_OPEN), ("Open from Clipboard", DO_PASTE), ("", 0), ("Settings…", DO_SETTINGS), ("", 0), ("Quit clottr", DO_QUIT)] {
+    for (name, tag) in [("Area", DO_AREA), ("Window", DO_WINDOW), ("Screen", DO_SCREEN), ("Same Area", DO_AGAIN), ("Read Text", DO_READ), ("Screen in 3 Seconds", DO_LATER), ("", 0), ("Open…", DO_OPEN), ("Open from Clipboard", DO_PASTE), ("Earlier", EARLIER), ("", 0), ("Settings…", DO_SETTINGS), ("", 0), ("Quit clottr", DO_QUIT)] {
         if tag == DO_READ && !core.READS { continue }
         if name.is_empty() { Mac.add_item(menu, Mac.separator(Mac.item_class())); continue }
         let one = Mac.init_item(Mac.alloc(Mac.item_class()), ns(name), Mac.sel(c"act:"), ns(""))
+        if tag == EARLIER {
+            let names = if a.prefs.keep { earlier_names(earlier_folder(false)) } else { [] }
+            if names.len() == 0 { Mac.release(one); continue }
+            let under = Mac.new(Mac.menu_class())
+            for k in 0..names.len() {
+                // Date and time, without clottr's name and the number at the end.
+                let it = Mac.init_item(Mac.alloc(Mac.item_class()), ns(names[k][7..names[k].len() - 3].clone()), Mac.sel(c"act:"), ns(""))
+                Mac.set_target(it, a.hand)
+                Mac.set_tag(it, (EARLIER + k).to_i64())
+                Mac.add_item(under, it)
+                Mac.release(it)
+            }
+            Mac.set_submenu(one, under)
+            Mac.release(under)
+            Mac.add_item(menu, one)
+            Mac.release(one)
+            continue
+        }
         Mac.set_target(one, a.hand)
         Mac.set_tag(one, tag.to_i64())
         for k in 0u64..5 { if SHORTCUTS[k] == tag && a.prefs.keys[k].set {
@@ -376,12 +400,15 @@ priv fn job_done(mut a: App, job: u64) needs { Mac, std.Unsafe } {
         }
     }
     if j.sheet != 0 { Mac.release(png); return }
+    let kept = if a.prefs.keep { keep_original(png, earlier_folder(a.quiet)) } else { "" }
+    if !kept.is_empty() { take_menu(mut a) }
     let saved: str = ""
     if a.prefs.save && !a.quiet { if save_picture(png, a.prefs, a.prefs.folder) is .Some(path) { saved = path } }
     if a.prefs.editor && !a.quiet {
         if j.small != 0 { Mac.release(Obj { raw: j.small }) }
         edit(mut a, png)
         Mac.release(png)
+        if a.editors.len() > 0 { let i = a.editors.len() - 1; a.editors[i].kept = kept }
         return
     }
     if a.prefs.preview && j.small != 0 && a.screens.len() > 0 {
@@ -389,6 +416,7 @@ priv fn job_done(mut a: App, job: u64) needs { Mac, std.Unsafe } {
         let (at, _x, _y) = pointer(a)
         let p = open_preview(a.panel_class, png, Obj { raw: j.small }, a.screens[at].free, a.screens[at].scale, a.quiet)
         p.path = saved
+        p.kept = kept
         a.previews.push(move p)
         return
     }
@@ -416,6 +444,20 @@ priv fn text_came(mut a: App, data: Obj) needs { Mac, std.Unsafe } {
     toast(mut a, core.short_note(said, 48))
 }
 
+/// Opens an earlier capture with its marks, all of them still editable.
+pub fn open_earlier(mut a: App, k: u64) needs { Mac, std.Unsafe } {
+    let folder = earlier_folder(a.quiet)
+    let names = earlier_names(folder)
+    if k >= names.len() { return }
+    let path = "$folder/${names[k]}"
+    let before = a.editors.len()
+    open_data(mut a, Mac.data_file(Mac.data_class(), ns("$path.png")))
+    if a.editors.len() == before { return }
+    let shape = a.editors[before].edit.shape
+    if marks_for(path, shape.w, shape.h) is .Some(s) { restore(mut a.editors[before], move s) }
+    a.editors[before].kept = path
+}
+
 /// Opens the editor on the screen with the pointer.
 pub fn edit(mut a: App, png: Obj) needs { Mac, std.Unsafe } {
     if a.screens.len() == 0 { return }
@@ -430,6 +472,7 @@ pub fn edit(mut a: App, png: Obj) needs { Mac, std.Unsafe } {
 priv fn copy_edited(mut a: App, i: u64) needs { Mac, std.Unsafe } {
     if !a.editors[i].stale { return }
     a.editors[i].stale = false
+    if a.prefs.keep { keep_marks(a.editors[i].kept, a.editors[i].edit.now) }
     let from = std.perf.now_ns()
     let .Some(f) = picture_now(mut a.editors[i]) else { return }
     let _ = start_edited(f, a.editors[i].edit.needs_alpha(), png_scale(a.editors[i]), a.mail, a.board, a.hand, from)
@@ -520,7 +563,7 @@ pub fn drop_settings(mut a: App) needs { Mac, std.Unsafe } {
 }
 
 /// Opens a picture from outside, or beeps if it isn't one.
-priv fn open_data(mut a: App, data: Option<Obj>) needs { Mac, std.Unsafe } {
+pub fn open_data(mut a: App, data: Option<Obj>) needs { Mac, std.Unsafe } {
     let before = a.editors.len()
     if data is .Some(d) { edit(mut a, d) }
     if a.editors.len() == before && !a.quiet { Mac.beep() }
@@ -553,7 +596,7 @@ pub fn act_on(mut a: App, what: u64) needs { Mac, std.Unsafe, objc.BlockRuntime 
             open_data(mut a, got)
         }
         9 => if core.READS { begin_pick(mut a, false); a.pick.reads = a.picking }
-        _ => {}
+        _ => if what >= EARLIER && what < EARLIER + core.KEPT { open_earlier(mut a, what - EARLIER) }
     }
 }
 
@@ -572,7 +615,14 @@ pub fn used(mut a: App, control: u64) needs { Mac, std.Unsafe } {
             drop_keys(mut a)
             a.settings[0].recording = .Some(i)
             Mac.set_title(a.settings[0].controls[i], ns("…"))
-        } else { change_setting(a.settings[0], i, mut a.prefs) }
+        } else {
+            change_setting(a.settings[0], i, mut a.prefs)
+            if i == core.SET_KEEP {
+                // Switched off, nothing stays.
+                if !a.prefs.keep { forget_older(earlier_folder(a.quiet), 0) }
+                take_menu(mut a)
+            }
+        }
         return
     }
 }
@@ -752,8 +802,10 @@ pub fn turn(mut a: App, until: u64) needs { Mac, std.Unsafe, objc.BlockRuntime }
                 .Close => drop_previews(mut a)
                 .Open => {
                     let png = Mac.retain(a.previews[0].png)
+                    let kept = a.previews[0].kept.clone()
                     drop_previews(mut a)
                     edit(mut a, png)
+                    if a.editors.len() > 0 { let i = a.editors.len() - 1; a.editors[i].kept = kept }
                     Mac.release(png)
                 }
                 .Nothing => {}

@@ -1,7 +1,7 @@
 /// Saving pictures.
 namespace clottr
 
-priv fn moment() -> core.Moment needs { Mac } {
+pub fn moment() -> core.Moment needs { Mac } {
     let t = Tm { second: 0, minute: 0, hour: 0, day: 1, month: 0, year: 70, weekday: 0, yearday: 0, summer: 0, pad: 0, offset: 0, zone: 0 }
     let _ = Mac.local_time(Mac.seconds_now(0), mut t)
     core.Moment { year: (t.year + 1900).to_u64(), month: (t.month + 1).to_u64(), day: t.day.to_u64(), hour: t.hour.to_u64(), minute: t.minute.to_u64(), second: t.second.to_u64() }

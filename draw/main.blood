@@ -171,8 +171,9 @@ priv fn settings() -> str {
         if !line.label.is_empty() { out.push(text(core.LABEL_W + 20, base, 13, ink, "end", line.label)) }
         match line.control {
             .Hidden => {}
+            .Note => out.push(text(b.x + 21, b.y + 11, 11, "#98989f", "start", line.text))
             .Check => {
-                let on = i == core.SET_COPY || i == core.SET_PREVIEW || i == core.SET_SHADOW || i == core.SET_BREAKS
+                let on = i == core.SET_COPY || i == core.SET_PREVIEW || i == core.SET_SHADOW || i == core.SET_BREAKS || i == core.SET_KEEP
                 out.push(rect(core.Area { x: b.x, y: b.y + 3, w: 14, h: 14 }, if on { hex(core.ACCENT) } else { "#3a3a3d" }, 4, ""))
                 if on { out.push("<path d='M${b.x + 3},${b.y + 10} l3,3 l5,-6' fill='none' stroke='#fff' stroke-width='1.7' stroke-linecap='round'/>") }
                 out.push(text(b.x + 21, base, 13, ink, "start", line.text))

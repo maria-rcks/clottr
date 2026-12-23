@@ -6,7 +6,7 @@ pub struct Preview {
     panel: Obj, view: Obj, place: core.Preview, shade: Obj, buttons: [Obj; 2], small: Obj
     /// The PNG, for saving and dragging.
     png: Obj
-    path: str, until: u64, hover: bool, pressed: bool, dragged: bool
+    path: str, kept: str, until: u64, hover: bool, pressed: bool, dragged: bool
 }
 
 pub fn as_rect(a: core.Area) -> Rect { Rect { x: a.x.to_f64(), y: a.y.to_f64(), w: a.w.to_f64(), h: a.h.to_f64() } }
@@ -42,7 +42,7 @@ pub fn open_preview(cls: Obj, png: Obj, small: Obj, free: Rect, scale: f64, quie
     if !quiet { Mac.show(panel) }
     Preview {
         panel, view: Mac.content_view(panel), place, shade, buttons, small, png,
-        path: "", until: std.perf.now_ns() + core.PREVIEW_SECONDS * 1_000_000_000, hover: false, pressed: false, dragged: false,
+        path: "", kept: "", until: std.perf.now_ns() + core.PREVIEW_SECONDS * 1_000_000_000, hover: false, pressed: false, dragged: false,
     }
 }
 

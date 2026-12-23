@@ -70,7 +70,7 @@ pub fn preview_button(p: Preview, i: i64) -> Area {
 }
 
 @derive(Copy, Eq, Show)
-pub enum Control { Keys, Check, Folder, Text, Choice, Hidden }
+pub enum Control { Keys, Check, Folder, Text, Choice, Hidden, Note }
 
 /// Whether clottr offers to read text. Off until it works on every Mac it was tried on.
 pub const READS: bool = false
@@ -98,16 +98,19 @@ pub const SET_FORMAT: u64 = 11
 pub const SET_HALF: u64 = 12
 pub const SET_SHADOW: u64 = 13
 pub const SET_BREAKS: u64 = 14
-pub const SET_LOGIN: u64 = 15
+pub const SET_KEEP: u64 = 15
+/// Shown only while captures are kept.
+pub const SET_KEEP_NOTE: u64 = 16
+pub const SET_LOGIN: u64 = 17
 
 pub fn settings() -> Vec<Line> {
     let out: Vec<Line> = []
     let y: i64 = 20
-    let rows: [(str, Control, str, i64); 16] = [
+    let rows: [(str, Control, str, i64); 18] = [
         ("Area", .Keys, "⇧⌘S", 0), ("Window", .Keys, "", 0), ("Screen", .Keys, "", 0), ("Same area", .Keys, "", 0), ("Read text", .Keys, "", 0),
         ("After capture", .Check, "Copy", 14), ("", .Check, "Show preview", 0), ("", .Check, "Open editor", 0), ("", .Check, "Save", 0),
         ("Folder", .Folder, "Pictures", 14), ("Name", .Text, DEFAULT_PATTERN, 0), ("Format", .Choice, "PNG", 0), ("", .Check, "Half size", 0),
-        ("Windows", .Check, "With shadow", 14), ("Text", .Check, "Line breaks", 0), ("Login", .Check, "Open clottr", 0),
+        ("Windows", .Check, "With shadow", 14), ("Text", .Check, "Line breaks", 0), ("Earlier", .Check, "Keep the last 10", 0), ("", .Note, "The originals still show what you blur.", -4), ("Login", .Check, "Open clottr", 0),
     ]
     for (label, control, text, gap) in rows {
         // A line that isn't offered keeps its number, but takes no room.
@@ -116,7 +119,7 @@ pub fn settings() -> Vec<Line> {
             continue
         }
         y += gap
-        let h: i64 = if control is .Check { 20 } else { 26 }
+        let h: i64 = if control is .Check { 20 } else if control is .Note { 16 } else { 26 }
         let w: i64 = match control { .Keys => 110, .Choice => 110, _ => SETTINGS_W - LABEL_W - 52 }
         out.push(Line { label: label.clone(), control, text: text.clone(), box: Area { x: LABEL_W + 32, y, w, h } })
         y += h + 6

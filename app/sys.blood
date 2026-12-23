@@ -188,6 +188,8 @@ pub shareable extern service Mac {
     fn ground(px: u64, count: u64, w: u64, h: u64, b: Ground, room: u64, room_n: u64, out: u64, out_n: u64) = "clottr_ground"
     fn half(px: u64, count: u64, w: u64, h: u64, out: u64, out_n: u64) = "clottr_half"
     fn turn(px: u64, count: u64, w: u64, h: u64, row: u64, out: u64, out_n: u64, out_row: u64) = "clottr_turn"
+    fn read_marks(at: u64, size: u64, w: u64, h: u64) -> u64 = "clottr_marks"
+    @c_symbol("clottr_marks") fn keep_marks_call() -> std.ffi.CFn<fn([u8], u64, u64) -> u64>
     @c_symbol("clottr_turn") fn keep_turn() -> std.ffi.CFn<fn([u32], u64, u64, u64, mut [u32], u64) -> ()>
     @c_symbol("clottr_tile") fn on_tile() -> std.ffi.CFn<fn(u64, u64) -> ()>
     fn has_clear(px: u64, count: u64, w: u64, h: u64, row: u64) -> bool = "clottr_clear"
@@ -290,7 +292,7 @@ pub shareable extern service Mac {
     @objc("setOpacity:") fn set_opacity(l: Obj, v: f32) // -CALayer
     @objc("dataWithBytes:length:") fn data_of(cls: Obj, @ptr bytes: [u8], size: u64) -> Obj // +NSMutableData
     @objc("setCornerRadius:") fn set_radius(l: Obj, r: f64) // -CALayer
-    @objc("setHidden:") fn set_hidden(o: Obj, on: bool) // -CALayer
+    @objc("setHidden:") fn set_hidden(o: Obj, on: bool) // -CALayer -NSView
     @objc("setMagnificationFilter:") fn set_enlarge(l: Obj, how: Obj) // -CALayer
     @objc("setContentsScale:") fn set_contents_scale(l: Obj, s: f64) // -CATextLayer
     @objc("setContents:") fn clear_contents(l: Obj, none: u64) // -CALayer
@@ -369,6 +371,10 @@ pub shareable extern service Mac {
     fn temp_folder() -> Obj = "NSTemporaryDirectory"
 
     // letters and pixels
+    @objc("systemFontOfSize:") fn plain(cls: Obj, size: f64) -> Obj // +NSFont
+    @objc("secondaryLabelColor") fn faint(cls: Obj) -> Obj // +NSColor
+    @objc("contentsOfDirectoryAtPath:error:") fn list_folder(f: Obj, path: Obj, error: u64) -> Option<Obj> // -NSFileManager
+    @objc("setSubmenu:") fn set_submenu(i: Obj, m: Obj) // -NSMenuItem
     @objc("boldSystemFontOfSize:") fn bold(cls: Obj, size: f64) -> Obj // +NSFont
     @c_symbol("kCTFontAttributeName") fn key_font() -> std.ffi.Ptr<Obj>
     @c_symbol("kCTForegroundColorFromContextAttributeName") fn key_context_color() -> std.ffi.Ptr<Obj>
