@@ -1,0 +1,35 @@
+/// Looking closer at the frozen screen: colors under the pointer and distances around it.
+namespace clottr
+
+/// What a selection is for. Everything but `Picture` is one capture long.
+@derive(Copy, Eq)
+pub enum Aim { Picture, Text, Color, Measure, Pin }
+
+/// 0 the pixel itself, 1 the average around it, 2 the color of text there.
+@c_fn("clottr_tint")
+pub fn tint_at(px: [u32], w: u64, h: u64, row: u64, x: i64, y: i64, how: u64) -> u32 {
+    let s = core.Shape { w, h, row }
+    let p = core.Point { x, y }.kept_in(s.area())
+    if how == 1 { core.around_color(px, s, p) } else if how == 2 { core.text_color(px, s, p) } else { px[p.y.to_u64() * row + p.x.to_u64()] & 0xff_ffff }
+}
+
+@c_fn("clottr_stretch")
+pub fn stretch_at(px: [u32], w: u64, h: u64, row: u64, x: i64, y: i64, mut out: Spot) {
+    let a = core.stretch(px, core.Shape { w, h, row }, core.Point { x, y }, core.SAME)
+    out = Spot { x: a.x, y: a.y, w: a.w, h: a.h }
+}
+
+pub fn tint(p: Picture, at: core.Point, how: u64) -> u32 needs { Mac } {
+    let _ = Mac.lock(p.surface, 1, 0)
+    let c = Mac.tint(Mac.base(p.surface), surface_count(p.surface), p.width, p.height, p.row / 4, at.x, at.y, how)
+    let _ = Mac.unlock(p.surface, 1, 0)
+    c
+}
+
+pub fn reach_around(p: Picture, at: core.Point) -> core.Area needs { Mac } {
+    let out = Spot { x: 0, y: 0, w: 0, h: 0 }
+    let _ = Mac.lock(p.surface, 1, 0)
+    Mac.stretch(Mac.base(p.surface), surface_count(p.surface), p.width, p.height, p.row / 4, at.x, at.y, mut out)
+    let _ = Mac.unlock(p.surface, 1, 0)
+    core.Area { x: out.x, y: out.y, w: out.w, h: out.h }
+}

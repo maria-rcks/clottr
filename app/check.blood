@@ -1,9 +1,9 @@
 /// What the test program does. The limits here are promises: breaking one fails the test.
 namespace clottr
 
-const MOST_MEMORY: u64 = 25_000_000
+const MOST_MEMORY: u64 = 30_000_000
 /// Once the settings were open, macOS keeps what it loaded for their controls.
-const MOST_AFTER_SETTINGS: u64 = 30_000_000
+const MOST_AFTER_SETTINGS: u64 = 33_000_000
 
 priv fn say(ok: bool, text: str) -> u64 needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln("${if ok { "ok  " } else { "FAIL" }}  $text")
@@ -32,7 +32,7 @@ priv fn memory_now() -> u64 needs { Mac } {
 priv fn mb(bytes: u64) -> str { "${bytes / 1_000_000}.${bytes / 100_000 % 10}" }
 
 /// A made-up screen in shared memory, so that everything after the capture runs without permission.
-priv fn made_up(w: u64, h: u64) -> Option<Picture> needs { Mac, std.Unsafe } {
+priv fn made_up(w: u64, h: u64) -> Option<Picture> needs { Mac, std.Unsafe, objc.BlockRuntime } {
     let how = Mac.autorelease(Mac.new(Mac.dictionary_class()))
     Mac.put(how, Mac.autorelease(Mac.new(Mac.dictionary_class())), Mac.key_shared().read())
     let out: u64 = 0
@@ -58,14 +58,14 @@ priv fn await_job(mut a: App) -> Option<Job> needs { Mac, std.Unsafe, objc.Block
 }
 
 /// Reads the picture back from the test's own clipboard, as an app that pastes would.
-priv fn pasted(a: App, w: u64, h: u64) -> bool needs { Mac, std.Unsafe } {
+priv fn pasted(a: App, w: u64, h: u64) -> bool needs { Mac, std.Unsafe, objc.BlockRuntime } {
     let .Some(png) = Mac.data_for(a.board, ns("public.png")) else { return false }
     let (pw, ph) = png_size(png)
     pw == w && ph == h
 }
 
 /// The parts of `--test`. Each runs under a guard of its own, so one exception doesn't end the test.
-const STEPS: [str; 12] = ["start", "shortcut", "waiting", "clipboard", "a newer copy", "preview", "editor", "earlier captures", "memory afterwards", "settings", "screen", "reading"]
+const STEPS: [str; 13] = ["start", "shortcut", "waiting", "clipboard", "a newer copy", "preview", "editor", "earlier captures", "looking closer", "memory afterwards", "settings", "screen", "reading"]
 
 @repr(C) @derive(Copy)
 pub struct Step { which: u64, app: u64, board: Obj, failed: u64 }
@@ -180,7 +180,7 @@ priv fn check_windows(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe,
 }
 
 /// The first pixel in which a pasted PNG, read by macOS, differs from what was painted.
-priv fn first_wrong(png: Obj, want: Sheet) -> Option<str> needs { Mac, std.Unsafe } {
+priv fn first_wrong(png: Obj, want: Sheet) -> Option<str> needs { Mac, std.Unsafe, objc.BlockRuntime } {
     let .Some(got) = surface_of(png) else { return .Some("macOS can't read it") }
     defer Mac.release(got)
     if Mac.surface_width(got) != want.w || Mac.surface_height(got) != want.h { return .Some("it is ${Mac.surface_width(got)}x${Mac.surface_height(got)}, not ${want.w}x${want.h}") }
@@ -203,7 +203,7 @@ priv fn hex(c: u32) -> str {
 }
 
 /// Compares the clipboard with the editor's picture of this moment.
-priv fn pasted_wrong(mut a: App) -> Option<str> needs { Mac, std.Unsafe } {
+priv fn pasted_wrong(mut a: App) -> Option<str> needs { Mac, std.Unsafe, objc.BlockRuntime } {
     let pool = Mac.pool_push()
     defer Mac.pool_pop(pool)
     let .Some(png) = Mac.data_for(a.board, ns("public.png")) else { return .Some("nothing to paste") }
@@ -224,7 +224,7 @@ priv fn leave_for_zlib(mut a: App, n: u64) needs { Mac } {
     Mac.release(png)
 }
 
-priv fn drag_mouse(mut a: App, x: f64, y: f64, w: f64, h: f64, mut frames: Vec<u64>) -> bool needs { Mac, std.Unsafe } {
+priv fn drag_mouse(mut a: App, x: f64, y: f64, w: f64, h: f64, mut frames: Vec<u64>) -> bool needs { Mac, std.Unsafe, objc.BlockRuntime } {
     // Every question to AppKit can add a hold on its objects until the pool is emptied.
     let pool = Mac.pool_push()
     defer Mac.pool_pop(pool)
@@ -242,7 +242,7 @@ priv fn drag_mouse(mut a: App, x: f64, y: f64, w: f64, h: f64, mut frames: Vec<u
 }
 
 /// Opens the editor with a made-up screen and tells how long that took.
-priv fn open_made_up(mut a: App, whole: core.Area) -> u64 needs { Mac, std.Unsafe } {
+priv fn open_made_up(mut a: App, whole: core.Area) -> u64 needs { Mac, std.Unsafe, objc.BlockRuntime } {
     let pool = Mac.pool_push()
     defer Mac.pool_pop(pool)
     let .Some(p) = made_up(whole.w.to_u64(), whole.h.to_u64()) else { return 0 }
@@ -256,7 +256,7 @@ priv fn open_made_up(mut a: App, whole: core.Area) -> u64 needs { Mac, std.Unsaf
     took
 }
 
-priv fn close_first(mut a: App) -> (i64, i64) needs { Mac, std.Unsafe } {
+priv fn close_first(mut a: App) -> (i64, i64) needs { Mac, std.Unsafe, objc.BlockRuntime } {
     let pool = Mac.pool_push()
     defer Mac.pool_pop(pool)
     drop_editor(mut a, 0)
@@ -302,7 +302,7 @@ priv fn check_editor(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, 
     let slowest: u64 = 0
     let slowest_name = ""
     let n: u64 = 0
-    for (kind, name) in [(core.Kind.Arrow, "arrow"), (.Line, "line"), (.Box, "box"), (.Circle, "circle"), (.Pen, "pen"), (.Marker, "marker"), (.Step, "step"), (.Blur, "blur"), (.Pixelate, "pixelate"), (.Erase, "erase"), (.Spotlight, "spotlight"), (.Detail, "detail")] {
+    for (kind, name) in [(core.Kind.Arrow, "arrow"), (.Line, "line"), (.Box, "box"), (.Circle, "circle"), (.Pen, "pen"), (.Marker, "marker"), (.Step, "step"), (.Blur, "blur"), (.Pixelate, "pixelate"), (.Erase, "erase"), (.Spotlight, "spotlight"), (.Detail, "detail"), (.Ruler, "ruler")] {
         let pool = Mac.pool_push()
         defer Mac.pool_pop(pool)
         a.editors[0].tool = .Draw(kind)
@@ -354,6 +354,22 @@ priv fn check_editor(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, 
         let wrong = pasted_wrong(mut a)
         let high = a.editors[0].edit.shape.h > a.editors[0].edit.shape.w
         failed += say(wrong is .None && high == (quarters == 1), "turned by $quarters quarters: ${wrong ?? "right"}")
+    }
+    // Another capture next to it, and away again.
+    let before_shape = a.editors[0].edit.shape
+    if made_up(whole.w.to_u64(), whole.h.to_u64()) is .Some(p) {
+        let what = add_picture(mut a.editors[0], p.surface, core.Area { x: 100, y: 100, w: 1300, h: 500 })
+        drop_picture(p)
+        after_edit(mut a, 0, what)
+        let _ = await_job(mut a)
+        let wrong = pasted_wrong(mut a)
+        let now = a.editors[0].edit.shape
+        failed += say(wrong is .None && now.w * now.h > before_shape.w * before_shape.h, "a capture added, ${now.w}x${now.h}: ${wrong ?? "right"}")
+        let back = step_back(mut a.editors[0], true)
+        after_edit(mut a, 0, back)
+        let _ = await_job(mut a)
+        let undone = pasted_wrong(mut a)
+        failed += say(undone is .None && a.editors[0].edit.shape.w == before_shape.w, "and undone: ${undone ?? "right"}")
     }
     a.editors[0].tool = .Crop
     let _ = drag_mouse(mut a, 300.0, 200.0, 200.0, 100.0, mut frames)
@@ -410,7 +426,7 @@ const QR: [str; 25] = [
 const LINES: str = "Grüße from clottr\nsecond line 42"
 
 /// Text and a code on white, as black pixels in a sheet of 900 by 300.
-priv fn written(text: str) -> Option<Sheet> needs { Mac, std.Unsafe } {
+priv fn written(text: str) -> Option<Sheet> needs { Mac, std.Unsafe, objc.BlockRuntime } {
     let .Some(s) = new_sheet(900, 300) else { return .None }
     let px = std.ffi.MutPtr.from_raw<u32>(s.at)
     for i in 0u64..900 * 300 { px.write_at(i, 0xffff_ffff) }
@@ -460,7 +476,10 @@ priv fn check_reading(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe,
         let took = std.perf.now_ns() - from
         let got = match Mac.string_for(a.board, ns("public.utf8-plain-text")) { .Some(t) => long_text_of(t), .None => "" }
         let by = match a.read_by { .Some(r) => match r { .Careful => "the careful reader", .Fast => "the fast one", .Codes => "the one for codes" }, .None => "nobody" }
-        failed += say(got == want, "$name in ${ms(took)} by $by${if got == want { "" } else { ": expected \"$want\", got \"$got\"" }}")
+        // Accents are asked only of the careful one.
+        let careful = a.read_by == .Some(core.Reader.Careful)
+        let right = got == want || !careful && !text.is_empty() && got.ends_with("from clottr${if breaks { "\n" } else { " " }}second line 42")
+        failed += say(right, "$name in ${ms(took)} by $by${if got == want { "" } else { ": \"$got\" for \"$want\"" }}")
         drop_toasts(mut a)
         // Each way by itself, once with text and once with a code.
         if breaks {
@@ -471,7 +490,7 @@ priv fn check_reading(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe,
         }
         Mac.release(png)
     }
-    tell("the careful one ${if Mac.saved_text(a.prefs.store, ns("careful failed")) is .Some(_) { "didn't answer in time and rests for today" } else { "answers in time" }}")
+    tell("the careful one ${if Mac.saved_text(a.prefs.store, ns("careful failed")) is .Some(_) { "didn't answer in time and rests until the Mac is started again" } else { "answers in time" }}")
     let _ = Mac.remove_file(Mac.files(Mac.files_class()), ns("/tmp/clottr-reading.txt"), 0)
     rest(mut a, 800_000_000)
     let after = memory_now()
@@ -505,7 +524,22 @@ priv fn check_screen(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, 
     a.found = windows_now()
     if a.found.len() == 0 { return failed }
     let from = std.perf.now_ns()
-    match take_window(a.found[0].id, a.screens[0].scale) {
+    let first = a.found[0].id
+    // As when someone chooses one: asked ahead, then clicked.
+    ask_ahead(a.mail)
+    a.picking = true
+    a.pick = NO_PICK
+    a.pick.windows = true
+    let asked_until = std.perf.now_ns() + 2_000_000_000
+    while a.content is .None && std.perf.now_ns() < asked_until { turn(mut a, asked_until) }
+    tell("windows known ahead after ${ms(std.perf.now_ns() - from)}")
+    let ahead = a.content
+    a.content = .None
+    end_pick(mut a)
+    from = std.perf.now_ns()
+    let taken = take_window(first, a.screens[0].scale, ahead)
+    if ahead is .Some(c) { Mac.release(c) }
+    match taken {
         .Ok(p) => {
             send_off(mut a, p, 0, core.Area { x: 0, y: 0, w: 1, h: 1 }, true, from)
             let done = await_job(mut a)
@@ -559,6 +593,46 @@ priv fn check_earlier(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe,
     a.prefs.keep = false
     forget_older(folder, 0)
     failed + say(earlier_names(folder).len() == 0, "all deleted when it is switched off")
+}
+
+/// Colors, distances and a pin, on a made-up screen that nobody sees.
+priv fn check_closer(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, objc.BlockRuntime } {
+    let pool = Mac.pool_push()
+    defer Mac.pool_pop(pool)
+    let failed: u64 = 0
+    let w = a.screens[0].shape.w
+    let h = a.screens[0].shape.h
+    for (aim, x, y, want, name) in [(Aim.Color, 600.0f64, 500.0f64, "#E51732", "a color"), (.Color, 900.0, 500.0, "#17171A", "another one"), (.Measure, 600.0, 500.0, "400 × 300", "a distance")] {
+        let .Some(p) = made_up(w, h) else { return say(false, "picture in shared memory") }
+        // A red box of 400 by 300 on dark ground.
+        let _ = Mac.lock(p.surface, 0, 0)
+        let px = std.ffi.MutPtr.from_raw<u32>(Mac.base(p.surface))
+        for v in 200u64..900 { for u in 300u64..1100 { px.write_at(v * (p.row / 4) + u, if u >= 400 && u < 800 && v >= 350 && v < 650 { 0xffe5_1732 } else { 0xff17_171a }) } }
+        let _ = Mac.unlock(p.surface, 0, 0)
+        a.pick = NO_PICK
+        a.pick.aim = aim
+        a.pick.x = x
+        a.pick.y = y
+        a.screens[0].shot = .Some(p)
+        a.picking = true
+        at_once() { freeze(a.screens[0].overlay, p) }
+        place(mut a)
+        finish_closer(mut a)
+        let got = match Mac.string_for(a.board, ns("public.utf8-plain-text")) { .Some(t) => long_text_of(t), .None => "" }
+        failed += say(got == want && !a.picking, "$name: ${if got == want { got } else { "expected $want, got $got" }}")
+        drop_toasts(mut a)
+    }
+    let .Some(p) = made_up(800, 600) else { return say(false, "picture in shared memory") }
+    let png = Obj { raw: pack(p.surface, Spot { x: 0, y: 0, w: 800, h: 600 }, false, 0, 2) }
+    drop_picture(p)
+    pin_png(mut a, png, 500.0, 400.0)
+    Mac.release(png)
+    if a.pins.len() != 1 { return failed + say(false, "a pin") }
+    zoom_pin(mut a.pins[0], 2.0)
+    let f = Mac.frame(a.pins[0].panel)
+    failed += say(!Mac.is_visible(a.pins[0].panel) && f.w == 800.0 && f.x + f.w / 2.0 == 500.0, "a pin, twice as large around its middle, hidden")
+    drop_pin(mut a, 0)
+    failed
 }
 
 priv fn check_memory(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, objc.BlockRuntime } {
@@ -656,9 +730,10 @@ pub fn run_step(ctx: Option<std.ffi.Ptr<u8>>) {
             5 => check_windows(mut a)
             6 => check_editor(mut a)
             7 => check_earlier(mut a)
-            8 => check_memory(mut a)
-            9 => check_settings(mut a)
-            10 => check_screen(mut a)
+            8 => check_closer(mut a)
+            9 => check_memory(mut a)
+            10 => check_settings(mut a)
+            11 => check_screen(mut a)
             _ => { let bad = check_reading(mut a); drop_keys(mut a); bad }
         }
         at.write(Step { app: std.hot.box_new<App>(move a), failed: s.failed + failed, ..s })

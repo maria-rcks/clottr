@@ -20,6 +20,8 @@ pub struct Editor {
     base: Obj, original: Obj
     /// Quarters by which `base` is turned against how it came.
     turned: u64, free_color: Option<u32>
+    /// Every original there was, as it came, and whether it is see-through somewhere. `at` is the one in `base`.
+    bases: Vec<(Obj, bool)>, at: u64
     edit: core.Edit, glass: core.Glass, w: i64, h: i64, scale: f64
     tool: core.Tool, color: u64, size: u64
     /// Which tool of each place in the bar shows, the place being pressed and until when that is short,
@@ -31,13 +33,13 @@ pub struct Editor {
     /// The field for typing, while there is one, and where its text goes.
     field: Option<Obj>, field_at: core.Pt
     /// Where the original is kept, without the ending, or empty.
-    kept: str
+    kept: str, kept_base: u64
     /// Whether the clipboard still lacks the latest change.
     stale: bool, quiet: bool, opened: u64
 }
 
 /// What the app has to do after an event.
-pub enum Outcome { Nothing, Changed, Save, SaveAs, Close, DragOut, Colors, Read }
+pub enum Outcome { Nothing, Changed, Save, SaveAs, Close, DragOut, Colors, Read, Add, Pin }
 
 /// Backdrops to go through, ending with none.
 const GROUNDS: [(u32, u32); 3] = [(0x2C2C30, 0x141416), (0xE51732, 0x5A0A1C), (0x0A84FF, 0x30D158)]
@@ -90,9 +92,9 @@ pub fn open_editor(png: Obj, free: Rect, scale: f64, hand: Obj, quiet: bool) -> 
     Mac.set_hidden(shelf, true)
     let e = Editor {
         window, view, hand, root, ground, paper, frame, knobs, guides, bar, lights: [], tiles: [],
-        base, original, turned: 0, free_color: .None, edit: core.Edit.of(shape, clear), glass: core.Glass { x: 0.0, y: 0.0, zoom: 1.0 }, w: a.w, h: a.h, scale,
+        base, original, turned: 0, free_color: .None, bases: [(Mac.retain(base), clear)], at: 0, edit: core.Edit.of(shape, clear), glass: core.Glass { x: 0.0, y: 0.0, zoom: 1.0 }, w: a.w, h: a.h, scale,
         tool: .Draw(.Arrow), color: 0, size: 1, fronts: [0, 1, 2, 4, 6, 8, 9, 10, 13], pressed: .None, out: .None, shelf, drag: .Nothing, from: core.Pt { x: 0.0, y: 0.0 }, last: core.Pt { x: 0.0, y: 0.0 }, crop: .None, down: Spot2 { x: 0.0, y: 0.0 }, guide_x: .None, guide_y: .None,
-        field: .None, field_at: core.Pt { x: 0.0, y: 0.0 }, kept: "", stale: false, quiet, opened: std.perf.now_ns(),
+        field: .None, field_at: core.Pt { x: 0.0, y: 0.0 }, kept: "", kept_base: 0, stale: false, quiet, opened: std.perf.now_ns(),
     }
     lay_tiles(mut e)
     refit(mut e)
@@ -118,22 +120,49 @@ priv fn lay_tiles(mut e: Editor) needs { Mac } {
     }
 }
 
-/// Turns the pixels until they lie as the marks do.
-priv fn follow_turns(mut e: Editor) needs { Mac, std.Unsafe } {
-    if e.turned == e.edit.now.turns { return }
+/// Shows the original that the marks belong to, turned as they are.
+priv fn follow_base(mut e: Editor) needs { Mac, std.Unsafe } {
+    let same = e.at == e.edit.now.base && e.turned == e.edit.now.turns
+    if e.at != e.edit.now.base {
+        Mac.release(e.base)
+        e.at = e.edit.now.base
+        e.base = Mac.retain(e.bases[e.at].0)
+        e.turned = 0
+    }
     while e.turned != e.edit.now.turns {
-        let .Some(b) = turned(e.base) else { return }
+        let .Some(b) = turned(e.base) else { break }
         e.base = b
         e.turned = (e.turned + 1) % 4
     }
+    e.edit.clear = e.bases[e.at].1
     e.edit.shape = core.Shape { w: Mac.surface_width(e.base), h: Mac.surface_height(e.base), row: surface_row(e.base) }
-    at_once() { Mac.set_contents(e.original, e.base); lay_tiles(mut e) }
+    if !same { at_once() { Mac.set_contents(e.original, e.base); lay_tiles(mut e) } }
+}
+
+/// Puts the part `area` of another picture next to what is open. One undo takes it away again.
+pub fn add_picture(mut e: Editor, from: Obj, area: core.Area) -> Outcome needs { Mac, std.Unsafe } {
+    e.edit.remember()
+    let old = e.base
+    let j = e.edit.join(area.w, area.h, e.bases.len())
+    let .Some(all) = new_surface(j.shape.w, j.shape.h) else { let _ = e.edit.undo(); return .Nothing }
+    let none: Vec<core.Mark> = []
+    let _ = Mac.lock(all, 0, 0)
+    let row = surface_row(all)
+    paint(old, mut none, j.old, Mac.base(all), row)
+    paint(from, mut none, area, Mac.base(all) + (j.added.y.to_u64() * row + j.added.x.to_u64()) * 4, row)
+    let clear = Mac.has_clear(Mac.base(all), surface_count(all), j.shape.w, j.shape.h, row)
+    let _ = Mac.unlock(all, 0, 0)
+    e.bases.push((all, clear))
+    follow_base(mut e)
+    e.stale = true
+    all_again(mut e)
+    .Changed
 }
 
 pub fn turn_picture(mut e: Editor, quarters: u64) -> Outcome needs { Mac, std.Unsafe } {
     e.edit.remember()
     for _i in 0..quarters { e.edit.turn() }
-    follow_turns(mut e)
+    follow_base(mut e)
     e.stale = true
     all_again(mut e)
     .Changed
@@ -143,7 +172,7 @@ pub fn turn_picture(mut e: Editor, quarters: u64) -> Outcome needs { Mac, std.Un
 pub fn restore(mut e: Editor, move s: core.State) needs { Mac, std.Unsafe } {
     e.edit.now = move s
     for i in 0..e.edit.now.marks.len() { let m = e.edit.now.marks[i].clone(); write(mut m); e.edit.now.marks[i] = move m }
-    follow_turns(mut e)
+    follow_base(mut e)
     all_again(mut e)
 }
 
@@ -171,8 +200,10 @@ pub fn close_editor(move e: Editor) -> (i64, i64) needs { Mac, std.Unsafe } {
     Mac.set_content_view(e.window, Mac.autorelease(Mac.new(Mac.view_class())))
     Mac.close(e.window)
     Mac.flush(Mac.transaction_class())
-    let held = (Mac.holders(e.window), Mac.holders(e.base))
+    // One hold is the list's of all originals.
+    let held = (Mac.holders(e.window), Mac.holders(e.base) - (if e.turned == 0 { 1 } else { 0 }))
     Mac.release(e.base)
+    for b in e.bases { Mac.release(b.0) }
     Mac.release(e.window)
     held
 }
@@ -248,6 +279,7 @@ priv fn show_bar(mut e: Editor) needs { Mac, std.Unsafe } {
                     Mac.set_radius(l, thick / 2.0)
                     Mac.set_layer_color(l, color(core.INK, 1.0))
                 }
+                .Add => sign_layer(all, place, core.SIGN_ADD, e.scale)
                 .Backdrop => sign_layer(all, place, core.SIGN_BACKDROP, e.scale)
                 .Undo => sign_layer(all, place, core.SIGN_UNDO, e.scale)
                 .Redo => sign_layer(all, place, core.SIGN_REDO, e.scale)
@@ -397,6 +429,7 @@ priv fn write(mut m: core.Mark) needs { Mac, std.Unsafe } {
         m.letters = letters(m.text, m.size.to_f64())
         m.b = core.Pt { x: m.a.x + m.letters.w.to_f32(), y: m.a.y + m.letters.h.to_f32() }
     }
+    if m.kind is .Ruler { m.letters = letters("${m.long()}", m.size.to_f64() * 2.0 + 14.0) }
     if m.kind is .Step { m.letters = letters("${m.number}", m.size.to_f64() * 1.15) }
 }
 
@@ -477,7 +510,7 @@ priv fn remove_chosen(mut e: Editor) -> Outcome needs { Mac, std.Unsafe } {
 pub fn step_back(mut e: Editor, back: bool) -> Outcome needs { Mac, std.Unsafe } {
     let went = if back { e.edit.undo() } else { e.edit.redo() }
     if !went { return .Nothing }
-    follow_turns(mut e)
+    follow_base(mut e)
     e.stale = true
     all_again(mut e)
     .Changed
@@ -501,7 +534,7 @@ priv fn straightened(kind: core.Kind, a: core.Pt, b: core.Pt) -> core.Pt {
     let ax = if dx < 0.0 { -dx } else { dx }
     let ay = if dy < 0.0 { -dy } else { dy }
     let far = if ax > ay { ax } else { ay }
-    if kind is .Arrow | .Line {
+    if kind is .Arrow | .Line | .Ruler {
         if ax > ay * 2.4 { return core.Pt { x: b.x, y: a.y } }
         if ay > ax * 2.4 { return core.Pt { x: a.x, y: b.y } }
     }
@@ -518,6 +551,7 @@ priv fn press_bar(mut e: Editor, part: core.BarPart) -> Outcome needs { Mac, std
             restyle(mut e)
         }
         .Size { i } => { e.size = i; show_bar(mut e); restyle(mut e) }
+        .Add => .Add
         .Backdrop => next_ground(mut e)
         .Undo => step_back(mut e, true)
         .Redo => step_back(mut e, false)
@@ -620,7 +654,7 @@ pub fn mouse_moved(mut e: Editor, x: f64, y: f64, flags: u64) needs { Mac, std.U
                 if snaps {
                     let l = e.edit.lines(.Some(i))
                     // Lines also like to run level or upright.
-                    if m.kind is .Arrow | .Line { l.xs.push(e.from.x); l.ys.push(e.from.y) }
+                    if m.kind is .Arrow | .Line | .Ruler { l.xs.push(e.from.x); l.ys.push(e.from.y) }
                     to = onto_lines(mut e, l, p)
                 }
                 if m.kind is .Step { m.a = to }
@@ -634,6 +668,7 @@ pub fn mouse_moved(mut e: Editor, x: f64, y: f64, flags: u64) needs { Mac, std.U
                     }
                 }
             }
+            if m.kind is .Ruler { write(mut m) }
             replace(mut e, i, move m)
         }
         .Moving => if e.edit.chosen is .Some(i) {
@@ -656,7 +691,9 @@ pub fn mouse_moved(mut e: Editor, x: f64, y: f64, flags: u64) needs { Mac, std.U
         .Pulling { handle } => if e.edit.chosen is .Some(i) {
             let to = p
             if snaps { let l = e.edit.lines(.Some(i)); to = onto_lines(mut e, l, p) }
-            replace(mut e, i, e.edit.now.marks[i].pulled(handle, to))
+            let m = e.edit.now.marks[i].pulled(handle, to)
+            if m.kind is .Ruler { write(mut m) }
+            replace(mut e, i, move m)
         }
         .Cropping => {
             let a = core.Point { x: e.from.x.floor().to_i64(), y: e.from.y.floor().to_i64() }.kept_in(e.edit.now.crop)
@@ -733,6 +770,8 @@ priv fn editor_key(mut e: Editor, event: Obj) -> Outcome needs { Mac, std.Unsafe
             return finish_change(mut e)
         }
         if key == "r" { return turn_picture(mut e, 1) }
+        if key == "n" { return .Add }
+        if key == "p" { return .Pin }
         if key == "l" { return turn_picture(mut e, 3) }
         if key == "t" && core.READS { return .Read }
         if key == "h" { e.edit.remember(); e.edit.now.half = !e.edit.now.half; return finish_change(mut e) }

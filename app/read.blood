@@ -8,7 +8,7 @@ namespace clottr
 priv fn step(say: bool, from: u64, text: str) needs { std.sys.Stdio } { if say { std.sys.Stdio.eprintln("${(std.perf.now_ns() - from) / 1_000_000} ms  $text") } }
 
 @repr(C) @derive(Copy)
-priv struct Wanted { path: Obj, breaks: u64, say: u64, how: u64 }
+priv struct Wanted { path: Obj, breaks: u64, say: u64, how: u64, once: Obj, empty: Obj }
 
 /// How the reading process ends when macOS doesn't answer in time, and when it can't do the work.
 const NO_ANSWER: i32 = 3
@@ -26,15 +26,19 @@ pub fn read_and_end(args: [str]) needs { Mac, std.Unsafe, std.sys.Stdio } {
     for i in 0..WAYS.len() { if WAYS[i] == args[3] { how = i } }
     let slot = Mac.calloc(1, std.mem.size_of<Wanted>())
     let at = std.ffi.MutPtr.from_raw<Wanted>(slot)
-    at.write(Wanted { path: Mac.retain(ns(args[1])), breaks: if args[2] == "1" { 1 } else { 0 }, say: if say { 1 } else { 0 }, how: if how == 2 { 3 } else { how } })
-    Mac.run_on(Mac.work_queue(25, 0), slot, Mac.on_read())
+    // Only the first with a result may print it, and those without one say so.
+    at.write(Wanted { path: Mac.retain(ns(args[1])), breaks: if args[2] == "1" { 1 } else { 0 }, say: if say { 1 } else { 0 }, how: if how == 2 { 3 } else { how }, once: Mac.semaphore(1), empty: Mac.semaphore(0) })
     if how == 2 {
-        // Codes have a second way that needs no model. It takes over if Vision hangs.
-        let _ = Mac.sleep_us(700_000)
+        // Vision knows every kind of code, Core Image finds QR codes sooner and needs no model.
         let other = Mac.calloc(1, std.mem.size_of<Wanted>())
         std.ffi.MutPtr.from_raw<Wanted>(other).write(Wanted { how: 4, ..at.read() })
+        Mac.run_on(Mac.work_queue(25, 0), slot, Mac.on_read())
         Mac.run_on(Mac.work_queue(25, 0), other, Mac.on_read())
+        let end = Mac.after(0, 5 * SECOND)
+        let none = Mac.wait(at.read().empty, end) == 0 && Mac.wait(at.read().empty, end) == 0
+        Mac.leave(if none { 0 } else { NO_ANSWER })
     }
+    Mac.run_on(Mac.work_queue(25, 0), slot, Mac.on_read())
     // The work ends the process. If macOS doesn't answer, this does.
     let _ = Mac.sleep_s(5)
     step(say, from, "macOS doesn't answer")
@@ -56,10 +60,16 @@ pub fn read_aside(slot: u64) {
             match got {
                 .Some(text) => {
                     step(say, from, "$name: ${text.len()} bytes of text")
+                    // Of two that look for codes, one without any leaves the word to the other.
+                    if text.is_empty() && w.how > 2 { let _ = Mac.signal(w.empty); return }
+                    if Mac.wait(w.once, 0) != 0 { return }
                     let _ = try std.sys.Stdio.write_out(text)
                     status = 0
                 }
-                .None => step(say, from, "$name: no result")
+                .None => {
+                    step(say, from, "$name: no result")
+                    if w.how > 2 { let _ = Mac.signal(w.empty); return }
+                }
             }
         } else { step(say, from, "$name: the picture can't be read") }
         Mac.leave(status)
@@ -79,7 +89,7 @@ priv fn text_in(image: Obj, breaks: bool, fast: bool, say: bool, from: u64) -> O
     let request = Mac.new(Mac.class_named(c"VNRecognizeTextRequest"))
     Mac.set_care(request, if fast { 1 } else { 0 })
     Mac.set_correct(request, true)
-    Mac.set_any_language(request, true)
+    if fast { speak(request) } else { Mac.set_any_language(request, true) }
     if !perform(image, request, "text", say, from) { return .None }
     let words: Vec<core.Word> = []
     if Mac.results(request) is .Some(list) {
@@ -93,6 +103,28 @@ priv fn text_in(image: Obj, breaks: bool, fast: bool, say: bool, from: u64) -> O
         }
     }
     .Some(core.in_order(words, breaks))
+}
+
+/// Has the fast reader expect English and then what the user reads, as far as it knows those languages.
+priv fn speak(request: Obj) needs { Mac, std.Unsafe } {
+    let .Some(known) = Mac.known_languages(request, 0) else { return }
+    let wanted = Mac.new(Mac.array_class())
+    Mac.add(wanted, ns("en-US"))
+    let mine = Mac.languages(Mac.locale_class())
+    for i in 0..Mac.count(mine) {
+        // `de-AT` on this side is `de-DE` on the other.
+        let two = text_of(Mac.at(mine, i)).split("-")[0].clone()
+        for k in 0..Mac.count(known) { let l = Mac.at(known, k); if text_of(l).starts_with("$two-") && two != "en" { Mac.add(wanted, l); break } }
+    }
+    Mac.set_languages(request, wanted)
+}
+
+/// A name for the time since the Mac was started.
+pub fn this_start() -> str needs { Mac } {
+    let out: Vec<u8> = Vec.filled(64, 0)
+    let size: u64 = 64
+    if Mac.system_value(c"kern.bootsessionuuid", mut out, mut size, 0, 0) != 0 || size < 2 || size > 64 { return "" }
+    std.text.from_utf8_lossy(out.view_of()[0..size - 1])
 }
 
 priv fn codes_in(image: Obj, say: bool, from: u64) -> Option<str> needs { Mac, std.Unsafe, std.sys.Stdio } {
@@ -164,7 +196,7 @@ pub fn start_reader(id: u64, reader: u64, way: str, path: str, breaks: bool, mai
     .Some(task)
 }
 
-/// Starts reading a PNG with everyone, but without the careful one if it failed earlier today.
+/// Starts reading a PNG with everyone, but without the careful one if it failed since the Mac was started.
 pub fn start_reads(png: Obj, breaks: bool, careful: bool, mail: u64) -> Option<Reads> needs { Mac, std.Unsafe } {
     let folder = drop_folder()
     let _ = Mac.make_folder(Mac.files(Mac.files_class()), ns(folder), true, 0, 0)

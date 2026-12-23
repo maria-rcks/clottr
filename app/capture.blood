@@ -102,6 +102,23 @@ pub fn shoot(r: Ready, mail: u64, index: u64) needs { Mac, std.Unsafe, objc.Bloc
     objc.once_block_release(move block)
 }
 
+/// The number of a `SHOT` note that carries no picture but what macOS knows about windows.
+pub const CONTENT: u64 = 1 << 40
+
+/// Asks for the windows and returns. That takes longer than anything else about capturing one, so it
+/// starts when someone begins to choose, not when they have chosen.
+pub fn ask_ahead(mail: u64) needs { Mac, std.Unsafe, objc.BlockRuntime } {
+    let slot = Mac.calloc(1, std.mem.size_of<Shot>())
+    let begun = std.perf.now_ns()
+    let block = Mac.pair_block() { value, _error =>
+        let content: u64 = if value is .Some(o) { Mac.retain(o).raw } else { 0 }
+        std.ffi.MutPtr.from_raw<Shot>(slot).write(Shot { mail, index: CONTENT, sample: content, begun, taken: std.perf.now_ns() })
+        Mac.run_on(Obj { raw: Mac.main_queue().raw() }, slot, Mac.on_shot())
+    }
+    Mac.content(Mac.content_class(), true, true, block)
+    objc.once_block_release(move block)
+}
+
 /// Takes a picture of 16 by 16 pixels for no screen, so that it is dropped when it comes.
 pub fn warm_up(r: Ready, mail: u64) needs { Mac, std.Unsafe, objc.BlockRuntime } {
     let small = Ready { config: new_config(16, 16), ..r }
@@ -137,9 +154,17 @@ pub fn windows_now() -> Vec<Found> needs { Mac } {
 }
 
 /// One window by itself, also where others cover it. Corners are see-through.
-pub fn take_window(id: u32, scale: f64) -> Result<Picture, str> needs { Mac, std.Unsafe, objc.BlockRuntime } {
+pub fn take_window(id: u32, scale: f64, ahead: Option<Obj>) -> Result<Picture, str> needs { Mac, std.Unsafe, objc.BlockRuntime } {
+    if ahead is .Some(c) { if window_in(c, id, scale) is .Some(r) { defer drop_ready(r); return take(r) } }
+    // Asked too late, or the window is newer than the answer.
     let content = match ask_content() { .Ok(c) => c, .Err(e) => { return .Err(e) } }
     defer Mac.release(content)
+    let .Some(r) = window_in(content, id, scale) else { return .Err("the window is gone") }
+    defer drop_ready(r)
+    take(r)
+}
+
+priv fn window_in(content: Obj, id: u32, scale: f64) -> Option<Ready> needs { Mac, std.Unsafe } {
     let windows = Mac.windows(content)
     for i in 0..Mac.count(windows) {
         let one = Mac.at(windows, i)
@@ -148,11 +173,9 @@ pub fn take_window(id: u32, scale: f64) -> Result<Picture, str> needs { Mac, std
         let filter = Mac.init_window_filter(Mac.alloc(Mac.filter_class()), one)
         let config = new_config((frame.w * scale).to_u64(), (frame.h * scale).to_u64())
         Mac.set_no_shadow(config, true)
-        let r = Ready { filter, config, frame, width: 0, height: 0, hides_own: false }
-        defer drop_ready(r)
-        return take(r)
+        return .Some(Ready { filter, config, frame, width: 0, height: 0, hides_own: false })
     }
-    .Err("the window is gone")
+    .None
 }
 
 pub fn picture_of(sample: Obj) -> Option<Picture> needs { Mac } {

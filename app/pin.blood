@@ -1,0 +1,77 @@
+/// A picture that stays above all windows. Drag it to move it, scroll to resize it, scroll with Option to
+/// see through it, and close it with a double click, a right click or the cross.
+namespace clottr
+
+pub struct Pin { panel: Obj, picture: Obj, cross: Obj, w: f64, h: f64, zoom: f64, clear: f64 }
+
+const CROSS: f64 = 22.0
+
+/// Pins a PNG with its middle at `x`, `y`, which count from the lower left corner of all screens.
+pub fn open_pin(cls: Obj, png: Obj, x: f64, y: f64, scale: f64, quiet: bool) -> Option<Pin> needs { Mac, std.Unsafe } {
+    let .Some(base) = surface_of(png) else { return .None }
+    let w = Mac.surface_width(base).to_f64() / scale
+    let h = Mac.surface_height(base).to_f64() / scale
+    let (panel, root) = new_panel(cls, Rect { x: x - w / 2.0, y: y - h / 2.0, w, h }, 25)
+    Mac.set_has_shadow(panel, true)
+    let picture = new_layer(root)
+    // The layer holds the picture, and nothing else does.
+    Mac.set_contents(picture, base)
+    Mac.release(base)
+    let cross = new_layer(root)
+    Mac.set_layer_color(cross, color(core.GROUND, 0.95))
+    Mac.set_radius(cross, CROSS / 2.0)
+    sign_layer(cross, Rect { x: -4.0, y: -4.0, w: 30.0, h: 30.0 }, core.SIGN_CLOSE, scale)
+    Mac.set_hidden(cross, true)
+    let p = Pin { panel, picture, cross, w, h, zoom: 1.0, clear: 1.0 }
+    fit_pin(p, w, h)
+    if !quiet { Mac.show(panel) }
+    .Some(p)
+}
+
+priv fn fit_pin(p: Pin, w: f64, h: f64) needs { Mac } {
+    at_once() {
+        Mac.set_frame(p.picture, Rect { x: 0.0, y: 0.0, w, h })
+        Mac.set_frame(p.cross, Rect { x: 6.0, y: 6.0, w: CROSS, h: CROSS })
+    }
+}
+
+/// Around its middle, from a tenth to ten times its size.
+pub fn zoom_pin(mut p: Pin, by: f64) needs { Mac } {
+    p.zoom = std.num.clamp<f64>(p.zoom * by, 0.1, 10.0)
+    let old = Mac.frame(p.panel)
+    let w = std.num.max<f64>(24.0, p.w * p.zoom)
+    let h = std.num.max<f64>(24.0, p.h * p.zoom)
+    Mac.set_window_frame(p.panel, Rect { x: old.x + (old.w - w) / 2.0, y: old.y + (old.h - h) / 2.0, w, h }, false)
+    fit_pin(p, w, h)
+}
+
+pub fn close_pin(move p: Pin) needs { Mac } {
+    at_once() { Mac.clear_contents(p.picture, 0) }
+    Mac.close(p.panel)
+    Mac.release(p.panel)
+}
+
+/// One event over the pin. `true` when it wants to go.
+pub fn pin_event(mut p: Pin, kind: u64, e: Obj) -> bool needs { Mac } {
+    match kind {
+        8 => { at_once() { Mac.set_hidden(p.cross, false) }; false }
+        9 => { at_once() { Mac.set_hidden(p.cross, true) }; false }
+        1 => {
+            let at = Mac.event_place(e)
+            let top = Mac.frame(p.panel).h - at.y
+            if Mac.clicks(e) > 1 || at.x < CROSS + 10.0 && top < CROSS + 10.0 { return true }
+            Mac.drag_window(p.panel, e)
+            false
+        }
+        3 => true
+        22 => {
+            let dy = Mac.scroll_y(e)
+            if Mac.flags_now(e) & OPTION != 0 {
+                p.clear = std.num.clamp<f64>(p.clear + dy / 200.0, 0.15, 1.0)
+                Mac.set_window_alpha(p.panel, p.clear)
+            } else { zoom_pin(mut p, 1.0 + std.num.clamp<f64>(dy / 200.0, -0.5, 0.5)) }
+            false
+        }
+        _ => false
+    }
+}

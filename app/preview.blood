@@ -3,7 +3,7 @@
 namespace clottr
 
 pub struct Preview {
-    panel: Obj, view: Obj, place: core.Preview, shade: Obj, buttons: [Obj; 2], small: Obj
+    panel: Obj, view: Obj, place: core.Preview, shade: Obj, buttons: [Obj; 3], small: Obj
     /// The PNG, for saving and dragging.
     png: Obj
     path: str, kept: str, until: u64, hover: bool, pressed: bool, dragged: bool
@@ -29,9 +29,9 @@ pub fn open_preview(cls: Obj, png: Obj, small: Obj, free: Rect, scale: f64, quie
     Mac.set_frame(shade, whole)
     Mac.set_layer_color(shade, color(0, 0.45))
     Mac.set_hidden(shade, true)
-    let buttons = [new_layer(shade), new_layer(shade)]
-    let signs = [core.SIGN_SAVE, core.SIGN_CLOSE]
-    for i in 0u64..2 {
+    let buttons = [new_layer(shade), new_layer(shade), new_layer(shade)]
+    let signs = [core.SIGN_SAVE, core.SIGN_PIN, core.SIGN_CLOSE]
+    for i in 0u64..3 {
         let b = core.preview_button(place, i.to_i64())
         Mac.set_frame(buttons[i], as_rect(b))
         Mac.set_layer_color(buttons[i], color(core.GROUND, 0.95))
@@ -53,12 +53,12 @@ pub fn close_preview(move p: Preview) needs { Mac } {
     Mac.release(p.png)
 }
 
-pub enum Wish { Nothing, Save, Close, Open }
+pub enum Wish { Nothing, Save, Pin, Close, Open }
 
 priv fn button_at(p: Preview, e: Obj) -> Option<i64> needs { Mac } {
     let spot = Mac.event_place(e)
     let at = core.Point { x: spot.x.to_i64(), y: p.place.panel.h - spot.y.to_i64() }
-    for i in 0i64..2 { if core.preview_button(p.place, i).has(at) { return .Some(i) } }
+    for i in 0i64..3 { if core.preview_button(p.place, i).has(at) { return .Some(i) } }
     .None
 }
 
@@ -101,7 +101,7 @@ pub fn preview_event(mut p: Preview, e: Obj, prefs: Prefs, hand: Obj) -> Wish ne
             let on = button_at(p, e)
             let click = p.pressed && !p.dragged
             p.pressed = false
-            if click { return match on { .Some(i) => if i == 0 { .Save } else { .Close }, .None => .Open } }
+            if click { return match on { .Some(i) => if i == 0 { .Save } else if i == 1 { .Pin } else { .Close }, .None => .Open } }
         }
         _ => {}
     }

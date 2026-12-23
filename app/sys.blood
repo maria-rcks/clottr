@@ -189,6 +189,18 @@ pub shareable extern service Mac {
     fn ground(px: u64, count: u64, w: u64, h: u64, b: Ground, room: u64, room_n: u64, out: u64, out_n: u64) = "clottr_ground"
     fn half(px: u64, count: u64, w: u64, h: u64, out: u64, out_n: u64) = "clottr_half"
     fn turn(px: u64, count: u64, w: u64, h: u64, row: u64, out: u64, out_n: u64, out_row: u64) = "clottr_turn"
+    fn tint(px: u64, count: u64, w: u64, h: u64, row: u64, x: i64, y: i64, how: u64) -> u32 = "clottr_tint"
+    fn stretch(px: u64, count: u64, w: u64, h: u64, row: u64, x: i64, y: i64, mut out: Spot) = "clottr_stretch"
+    @c_symbol("clottr_tint") fn keep_tint() -> std.ffi.CFn<fn([u32], u64, u64, u64, i64, i64, u64) -> u32>
+    @c_symbol("clottr_stretch") fn keep_stretch() -> std.ffi.CFn<fn([u32], u64, u64, u64, i64, i64, mut Spot) -> ()>
+    fn system_value(name: std.ffi.CStr, @ptr mut out: [u8], mut size: u64, set: u64, n: u64) -> i32 = "sysctlbyname" // address: set
+    @objc("clickCount") fn clicks(e: Obj) -> i64 // -NSEvent
+    @objc("performWindowDragWithEvent:") fn drag_window(w: Obj, e: Obj) // -NSPanel
+    @objc("setAlphaValue:") fn set_window_alpha(w: Obj, a: f64) // -NSPanel
+    @objc_class("NSLocale") fn locale_class() -> Obj
+    @objc("preferredLanguages") fn languages(cls: Obj) -> Obj // +NSLocale
+    @objc("supportedRecognitionLanguagesAndReturnError:") fn known_languages(r: Obj, error: u64) -> Option<Obj> // -VNRecognizeTextRequest
+    @objc("setRecognitionLanguages:") fn set_languages(r: Obj, list: Obj) // -VNRecognizeTextRequest
     fn read_marks(at: u64, size: u64, w: u64, h: u64) -> u64 = "clottr_marks"
     @c_symbol("clottr_marks") fn keep_marks_call() -> std.ffi.CFn<fn([u8], u64, u64) -> u64>
     @c_symbol("clottr_turn") fn keep_turn() -> std.ffi.CFn<fn([u32], u64, u64, u64, mut [u32], u64) -> ()>

@@ -11,7 +11,7 @@ const EVERYWHERE: u64 = 1 | 16 | 64 | 256
 @derive(Copy)
 pub struct Overlay {
     panel: Obj, picture: Obj, shades: [Obj; 4], edge: Obj, tag: Obj, words: Obj,
-    lens: Obj, lens_picture: Obj, w: f64, h: f64, scale: f64,
+    lens: Obj, lens_picture: Obj, cross: [Obj; 2], w: f64, h: f64, scale: f64,
 }
 
 /// Which part of the picture fills the screen: pixel `ox`, `oy` is in the corner, enlarged `zoom` times.
@@ -88,7 +88,10 @@ pub fn build_overlay(cls: Obj, frame: Rect, scale: f64) -> Overlay needs { Mac }
     Mac.set_frame(middle, Rect { x: (size - cell) / 2.0, y: (size - cell) / 2.0, w: cell, h: cell })
     Mac.set_border_color(middle, color(core.ACCENT, 1.0))
     Mac.set_border_width(middle, 1.5)
-    Overlay { panel, picture, shades, edge, tag, words, lens, lens_picture, w: frame.w, h: frame.h, scale }
+    // The two lines of measuring.
+    let cross = [new_layer(root), new_layer(root)]
+    for c in cross { Mac.set_layer_color(c, color(core.ACCENT, 1.0)); Mac.set_hidden(c, true) }
+    Overlay { panel, picture, shades, edge, tag, words, lens, lens_picture, cross, w: frame.w, h: frame.h, scale }
 }
 
 pub fn drop_overlay(o: Overlay) needs { Mac } { Mac.close(o.panel); Mac.release(o.panel) }
@@ -108,8 +111,13 @@ pub fn thaw(o: Overlay) needs { Mac } {
 
 priv fn cut(v: f64, most: f64) -> f64 { if v < 0.0 { 0.0 } else if v > most { most } else { v } }
 
-/// Draws selection `a` (in pixels), its size, and the lens around pixel `p`.
-pub fn arrange(o: Overlay, s: Sight, a: Option<core.Area>, p: core.Point, lens: bool, frozen: bool, reads: bool) needs { Mac } {
+/// What the overlay shows: a selection and its lens, words on the tag, or the lines of measuring.
+pub struct Shown { area: Option<core.Area>, at: core.Point, lens: bool, frozen: bool, label: str, reach: Option<core.Area>, dim: f32 }
+
+/// Draws all of it, in pixels of the picture as `s` sees them.
+pub fn arrange(o: Overlay, s: Sight, v: Shown) needs { Mac } {
+    let a = v.area
+    let p = v.at
     let k = s.zoom / o.scale
     let limit = core.Area { x: 0, y: 0, w: o.w.to_i64(), h: o.h.to_i64() }
     Mac.set_frame(o.picture, Rect { x: -s.ox * k, y: -s.oy * k, w: o.w * s.zoom, h: o.h * s.zoom })
@@ -117,8 +125,7 @@ pub fn arrange(o: Overlay, s: Sight, a: Option<core.Area>, p: core.Point, lens: 
         .Some(a) => Rect { x: (a.x.to_f64() - s.ox) * k, y: (a.y.to_f64() - s.oy) * k, w: a.w.to_f64() * k, h: a.h.to_f64() * k }
         .None => Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
     }
-    let dim = if a is .Some(_) { core.DIM.to_f32() / 100.0 } else { 0.15 }
-    for shade in o.shades { Mac.set_opacity(shade, dim) }
+    for shade in o.shades { Mac.set_opacity(shade, v.dim) }
     let top = cut(r.y, o.h)
     let end = cut(r.y + r.h, o.h)
     let left = cut(r.x, o.w)
@@ -128,20 +135,25 @@ pub fn arrange(o: Overlay, s: Sight, a: Option<core.Area>, p: core.Point, lens: 
     Mac.set_frame(o.shades[2], Rect { x: 0.0, y: top, w: left, h: end - top })
     Mac.set_frame(o.shades[3], Rect { x: right, y: top, w: o.w - right, h: end - top })
     Mac.set_hidden(o.edge, a is .None)
-    Mac.set_hidden(o.tag, a is .None)
-    if a is .Some(sel) {
-        Mac.set_frame(o.edge, Rect { x: r.x - 1.0, y: r.y - 1.0, w: r.w + 2.0, h: r.h + 2.0 })
-        // When text is wanted, its size doesn't matter.
-        let label = if reads { "Text" } else { core.size_text(sel.w, sel.h) }
-        let shown = core.Area { x: r.x.to_i64(), y: r.y.to_i64(), w: r.w.to_i64(), h: r.h.to_i64() }
-        let t = core.tag_place(shown, core.tag_width(label), core.TAG_H, core.TAG_GAP, limit)
+    if a is .Some(_) { Mac.set_frame(o.edge, Rect { x: r.x - 1.0, y: r.y - 1.0, w: r.w + 2.0, h: r.h + 2.0 }) }
+    let on = core.Point { x: ((p.x.to_f64() + 0.5 - s.ox) * k).to_i64(), y: ((p.y.to_f64() + 0.5 - s.oy) * k).to_i64() }
+    Mac.set_hidden(o.tag, v.label.is_empty())
+    if !v.label.is_empty() {
+        // Without a selection the words stand by the pointer.
+        let shown = if a is .Some(_) { core.Area { x: r.x.to_i64(), y: r.y.to_i64(), w: r.w.to_i64(), h: r.h.to_i64() } } else { core.Area { x: on.x + 10, y: on.y - 6, w: core.tag_width(v.label), h: 12 } }
+        let t = core.tag_place(shown, core.tag_width(v.label), core.TAG_H, core.TAG_GAP, limit)
         Mac.set_frame(o.tag, Rect { x: t.x.to_f64(), y: t.y.to_f64(), w: t.w.to_f64(), h: t.h.to_f64() })
         Mac.set_frame(o.words, Rect { x: 0.0, y: 3.0, w: t.w.to_f64(), h: 16.0 })
-        Mac.set_text(o.words, ns(label))
+        Mac.set_text(o.words, ns(v.label))
     }
-    Mac.set_hidden(o.lens, !lens || !frozen)
-    if lens && frozen {
-        let on = core.Point { x: ((p.x.to_f64() + 0.5 - s.ox) * k).to_i64(), y: ((p.y.to_f64() + 0.5 - s.oy) * k).to_i64() }
+    for c in o.cross { Mac.set_hidden(c, v.reach is .None) }
+    if v.reach is .Some(m) {
+        let thin = 1.0
+        Mac.set_frame(o.cross[0], Rect { x: (m.x.to_f64() - s.ox) * k, y: on.y.to_f64(), w: m.w.to_f64() * k, h: thin })
+        Mac.set_frame(o.cross[1], Rect { x: on.x.to_f64(), y: (m.y.to_f64() - s.oy) * k, w: thin, h: m.h.to_f64() * k })
+    }
+    Mac.set_hidden(o.lens, !v.lens || !v.frozen)
+    if v.lens && v.frozen {
         let l = core.beside(on, core.LENS, core.LENS, core.LENS_GAP, limit)
         Mac.set_frame(o.lens, Rect { x: l.x.to_f64(), y: l.y.to_f64(), w: l.w.to_f64(), h: l.h.to_f64() })
         let cell = core.LENS.to_f64() / core.LENS_PIXELS.to_f64()
