@@ -21,17 +21,17 @@ Everything the [README](../README.md) shows, and the rest. `tools/numbers.py` dr
 
 ## Time
 
-Only clottr's. The self test has it, in milliseconds.
+Only clottr's, in milliseconds, all from one run of the self test. A run just before it was up to a quarter faster in some rows.
 
 | | Middle | Worst |
 |---|---|---|
-| Shortcut until the frozen screen is in place | 16.8 | 44.9, the first after the start |
-| Whole screen until it can be pasted | 2.4 | 6.2 |
-| A window by itself until it can be pasted | 66.9, one try | |
-| A change in the editor until it can be pasted | 2.9 | 3.4 |
-| One step of dragging in the editor | 2.6 | 7.5 |
+| Shortcut until the frozen screen is in place | 17.9 | 41.3, the first after the start |
+| Whole screen until it can be pasted | 3.2 | 7.3 |
+| A window by itself until it can be pasted | 67.0, one try | |
+| A change in the editor until it can be pasted | 3.4 | 4.5 |
+| One step of dragging in the editor | 2.9 | 7.4 |
 | Taking in one picture while scrolling | 1.4 | 1.7 |
-| A long picture of 1200×5610 until it can be pasted | 20.3, one try | |
+| A long picture of 1200×5610 until it can be pasted | 23.9, one try | |
 
 "Can be pasted" means that the finished PNG is on the clipboard. An app that pastes sooner waits only for the rest. The whole screen in this row is a made-up picture of its size.
 
