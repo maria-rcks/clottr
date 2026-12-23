@@ -1,0 +1,59 @@
+/// The frozen screen: one panel per display, built before it is needed and shown by ordering it front.
+/// The window server scales and dims the picture, so clottr draws nothing itself.
+namespace clottr
+
+const BORDERLESS_QUIET: u64 = 128
+const ABOVE_ALL: i64 = 1000
+/// On every space, still, left out of window switching, and over full-screen apps.
+const EVERYWHERE: u64 = 1 | 16 | 64 | 256
+
+@derive(Copy)
+pub struct Overlay { panel: Obj, picture: Obj, shades: [Obj; 4], edge: Obj, w: f64, h: f64 }
+
+pub fn build_overlay(frame: Rect) -> Overlay needs { Mac } {
+    let panel = Mac.init_window(Mac.alloc(Mac.panel_class()), frame, BORDERLESS_QUIET, 2, false)
+    Mac.set_level(panel, ABOVE_ALL)
+    Mac.set_opaque(panel, false)
+    Mac.set_has_shadow(panel, false)
+    Mac.set_window_color(panel, Mac.clear(Mac.color_class()))
+    Mac.set_behavior(panel, EVERYWHERE)
+    Mac.set_animation(panel, 2)
+    let view = Mac.content_view(panel)
+    Mac.set_wants_layer(view, true)
+    let picture = Mac.new(Mac.layer_class())
+    Mac.set_frame(picture, Rect { x: 0.0, y: 0.0, w: frame.w, h: frame.h })
+    Mac.add_layer(Mac.layer(view), picture)
+    let shades = [Mac.new(Mac.layer_class()), Mac.new(Mac.layer_class()), Mac.new(Mac.layer_class()), Mac.new(Mac.layer_class())]
+    for shade in shades {
+        Mac.set_layer_color(shade, Mac.rgba(0.0, 0.0, 0.0, 0.45))
+        Mac.add_layer(Mac.layer(view), shade)
+    }
+    let edge = Mac.new(Mac.layer_class())
+    Mac.set_border_color(edge, Mac.rgba(229.0 / 255.0, 23.0 / 255.0, 50.0 / 255.0, 1.0))
+    Mac.set_border_width(edge, 1.0)
+    Mac.add_layer(Mac.layer(view), edge)
+    Overlay { panel, picture, shades, edge, w: frame.w, h: frame.h }
+}
+
+/// Dims everything but `r`, in points from the lower left corner.
+pub fn select(o: Overlay, r: Rect) needs { Mac } {
+    let t = Mac.transaction_class()
+    Mac.begin(t)
+    Mac.no_animations(t, true)
+    Mac.set_frame(o.shades[0], Rect { x: 0.0, y: 0.0, w: o.w, h: r.y })
+    Mac.set_frame(o.shades[1], Rect { x: 0.0, y: r.y + r.h, w: o.w, h: o.h - r.y - r.h })
+    Mac.set_frame(o.shades[2], Rect { x: 0.0, y: r.y, w: r.x, h: r.h })
+    Mac.set_frame(o.shades[3], Rect { x: r.x + r.w, y: r.y, w: o.w - r.x - r.w, h: r.h })
+    Mac.set_frame(o.edge, Rect { x: r.x - 1.0, y: r.y - 1.0, w: r.w + 2.0, h: r.h + 2.0 })
+    Mac.commit(t)
+}
+
+/// Puts a picture into the panel, whether it is on screen or not.
+pub fn freeze(o: Overlay, p: Picture) needs { Mac } {
+    let t = Mac.transaction_class()
+    Mac.begin(t)
+    Mac.no_animations(t, true)
+    Mac.set_contents(o.picture, p.surface)
+    Mac.commit(t)
+    Mac.flush(t)
+}
