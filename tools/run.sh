@@ -1,6 +1,6 @@
 #!/bin/bash
 # Runs clottr's test program the way Finder would, in the background, and prints what it says:
-#   ./run.sh --test         everything with nothing shown but a menu bar icon, about 30 seconds
+#   ./run.sh --test         everything with nothing shown but a menu bar icon, about 35 seconds
 #   ./run.sh --show         the windows for about three seconds, photographed to /tmp/clottr-*.png
 #   ./run.sh --permission   may it record the screen?
 #   ./run.sh --ask          asks macOS for that, once

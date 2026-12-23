@@ -18,6 +18,8 @@ pub struct Editor {
     bar: Obj, lights: Vec<Obj>, tiles: Vec<Tile>
     /// The original, shown as it is where no mark lies over it.
     base: Obj, original: Obj
+    /// Quarters by which `base` is turned against how it came.
+    turned: u64, free_color: Option<u32>
     edit: core.Edit, glass: core.Glass, w: i64, h: i64, scale: f64
     tool: core.Tool, color: u64, size: u64
     /// Which tool of each place in the bar shows, the place being pressed and until when that is short,
@@ -33,7 +35,7 @@ pub struct Editor {
 }
 
 /// What the app has to do after an event.
-pub enum Outcome { Nothing, Changed, Save, SaveAs, Close, DragOut }
+pub enum Outcome { Nothing, Changed, Save, SaveAs, Close, DragOut, Colors, Read }
 
 /// Backdrops to go through, ending with none.
 const GROUNDS: [(u32, u32); 3] = [(0x2C2C30, 0x141416), (0xE51732, 0x5A0A1C), (0x0A84FF, 0x30D158)]
@@ -86,24 +88,64 @@ pub fn open_editor(png: Obj, free: Rect, scale: f64, hand: Obj, quiet: bool) -> 
     Mac.set_hidden(shelf, true)
     let e = Editor {
         window, view, hand, root, ground, paper, frame, knobs, guides, bar, lights: [], tiles: [],
-        base, original, edit: core.Edit.of(shape, clear), glass: core.Glass { x: 0.0, y: 0.0, zoom: 1.0 }, w: a.w, h: a.h, scale,
+        base, original, turned: 0, free_color: .None, edit: core.Edit.of(shape, clear), glass: core.Glass { x: 0.0, y: 0.0, zoom: 1.0 }, w: a.w, h: a.h, scale,
         tool: .Draw(.Arrow), color: 0, size: 1, fronts: [0, 1, 2, 4, 6, 8, 9, 10, 13], pressed: .None, out: .None, shelf, drag: .Nothing, from: core.Pt { x: 0.0, y: 0.0 }, last: core.Pt { x: 0.0, y: 0.0 }, crop: .None, down: Spot2 { x: 0.0, y: 0.0 }, guide_x: .None, guide_y: .None,
         field: .None, field_at: core.Pt { x: 0.0, y: 0.0 }, stale: false, quiet, opened: std.perf.now_ns(),
     }
+    lay_tiles(mut e)
+    refit(mut e)
+    if !quiet { Mac.show_key(window, 0) }
+    .Some(e)
+}
+
+/// Divides the picture into tiles anew.
+priv fn lay_tiles(mut e: Editor) needs { Mac } {
+    for t in e.tiles { Mac.drop_layer(t.layer) }
+    e.tiles.clear()
+    let s = e.edit.shape
     let y: i64 = 0
-    while y < shape.h.to_i64() {
+    while y < s.h.to_i64() {
         let x: i64 = 0
-        while x < shape.w.to_i64() {
-            let layer = new_layer(paper)
+        while x < s.w.to_i64() {
+            let layer = new_layer(e.paper)
             Mac.set_enlarge(layer, ns("nearest"))
-            e.tiles.push(Tile { layer, area: core.Area { x, y, w: TILE, h: TILE }.within(shape.area()), shown: false, filled: false })
+            e.tiles.push(Tile { layer, area: core.Area { x, y, w: TILE, h: TILE }.within(s.area()), shown: false, filled: false })
             x += TILE
         }
         y += TILE
     }
-    refit(mut e)
-    if !quiet { Mac.show_key(window, 0) }
-    .Some(e)
+}
+
+/// Turns the pixels until they lie as the marks do.
+priv fn follow_turns(mut e: Editor) needs { Mac, std.Unsafe } {
+    if e.turned == e.edit.now.turns { return }
+    while e.turned != e.edit.now.turns {
+        let .Some(b) = turned(e.base) else { return }
+        e.base = b
+        e.turned = (e.turned + 1) % 4
+    }
+    e.edit.shape = core.Shape { w: Mac.surface_width(e.base), h: Mac.surface_height(e.base), row: surface_row(e.base) }
+    at_once() { Mac.set_contents(e.original, e.base); lay_tiles(mut e) }
+}
+
+pub fn turn_picture(mut e: Editor, quarters: u64) -> Outcome needs { Mac, std.Unsafe } {
+    e.edit.remember()
+    for _i in 0..quarters { e.edit.turn() }
+    follow_turns(mut e)
+    e.stale = true
+    all_again(mut e)
+    .Changed
+}
+
+/// The color in hand.
+priv fn ink(e: Editor) -> u32 { if e.color < 6 { core.COLORS[e.color] } else { e.free_color ?? core.ACCENT } }
+
+/// Takes a color from outside of the bar.
+pub fn take_color(mut e: Editor, c: u32) -> Outcome needs { Mac, std.Unsafe } {
+    e.free_color = .Some(c)
+    e.color = 6
+    show_bar(mut e)
+    restyle(mut e)
 }
 
 /// Takes the window apart before letting go of it, so that no picture stays even if macOS keeps the
@@ -167,7 +209,7 @@ priv fn show_bar(mut e: Editor) needs { Mac, std.Unsafe } {
             }
             match part {
                 .Slot { i } => {
-                    sign_layer(all, place, tools[e.fronts[i]].sign, e.scale)
+                    tool_layer(all, place, tools[e.fronts[i]].sign, tools[e.fronts[i]].solid, e.scale)
                     if slots[i].len() > 1 {
                         let more = new_layer(all)
                         Mac.set_frame(more, Rect { x: place.x + 24.0, y: place.y + 24.0, w: 3.0, h: 3.0 })
@@ -182,10 +224,12 @@ priv fn show_bar(mut e: Editor) needs { Mac, std.Unsafe } {
                         Mac.set_border_color(ring, color(core.INK, 1.0))
                         Mac.set_border_width(ring, 1.5)
                     }
+                    let c: Option<u32> = if i < 6 { .Some(core.COLORS[i]) } else { e.free_color }
+                    if c is .None { sign_layer(all, Rect { x: place.x - 6.0, y: place.y - 6.0, w: 30.0, h: 30.0 }, core.SIGN_MORE, e.scale); continue }
                     let dot = new_layer(all)
                     Mac.set_frame(dot, Rect { x: place.x + 2.0, y: place.y + 2.0, w: place.w - 4.0, h: place.h - 4.0 })
                     Mac.set_radius(dot, (place.w - 4.0) / 2.0)
-                    Mac.set_layer_color(dot, color(core.COLORS[i], 1.0))
+                    Mac.set_layer_color(dot, color(c ?? 0, 1.0))
                 }
                 .Size { i } => {
                     let thick = core.SIZES[i].to_f64() * 0.75 + 1.0
@@ -214,7 +258,7 @@ pub fn bring_out(mut e: Editor, i: u64) needs { Mac, std.Unsafe } {
         Mac.clear_layers(e.shelf, 0)
         Mac.set_frame(e.shelf, as_rect(panel))
         Mac.set_hidden(e.shelf, false)
-        for (t, a) in row { sign_layer(e.shelf, Rect { x: (a.x - panel.x).to_f64(), y: (a.y - panel.y).to_f64(), w: a.w.to_f64(), h: a.h.to_f64() }, tools[t].sign, e.scale) }
+        for (t, a) in row { tool_layer(e.shelf, Rect { x: (a.x - panel.x).to_f64(), y: (a.y - panel.y).to_f64(), w: a.w.to_f64(), h: a.h.to_f64() }, tools[t].sign, tools[t].solid, e.scale) }
     }
 }
 
@@ -250,6 +294,9 @@ priv fn lay_out(mut e: Editor) needs { Mac, std.Unsafe } {
     let sight = Rect { x: cx, y: cy + top, w: crop.w.to_f64() * z, h: crop.h.to_f64() * z }
     at_once() {
         Mac.set_frame(e.paper, sight)
+        let which: Vec<u64> = []
+        let views: Vec<core.Area> = []
+        let into: Vec<Obj> = []
         for i in 0..e.tiles.len() {
             let t = e.tiles[i]
             let x = (t.area.x - crop.x).to_f64() * z
@@ -261,14 +308,9 @@ priv fn lay_out(mut e: Editor) needs { Mac, std.Unsafe } {
             if seen && !t.shown {
                 // Only what a mark reaches needs pixels of its own.
                 let needed = core.is_marked(e.edit.shape, e.edit.now.marks, t.area)
-                if needed { if new_surface(t.area.w.to_u64(), t.area.h.to_u64()) is .Some(s) {
-                    let _ = Mac.lock(s, 0, 0)
-                    let base = e.base
-                    paint(base, mut e.edit.now.marks, t.area, Mac.base(s), surface_row(s))
-                    let _ = Mac.unlock(s, 0, 0)
-                    Mac.set_contents(t.layer, s)
-                    Mac.release(s)
-                } } else if t.filled { Mac.clear_contents(t.layer, 0) }
+                if needed {
+                    if new_surface(t.area.w.to_u64(), t.area.h.to_u64()) is .Some(s) { which.push(i); views.push(t.area); into.push(s) }
+                } else if t.filled { Mac.clear_contents(t.layer, 0) }
                 e.tiles[i].shown = true
                 e.tiles[i].filled = needed
             } else if !seen && t.shown {
@@ -278,6 +320,8 @@ priv fn lay_out(mut e: Editor) needs { Mac, std.Unsafe } {
                 e.tiles[i].filled = false
             }
         }
+        if which.len() > 0 { paint_tiles(e.base, e.edit.now.marks, views, into) }
+        for k in 0..which.len() { Mac.set_contents(e.tiles[which[k]].layer, into[k]); Mac.release(into[k]) }
         Mac.set_frame(e.original, Rect { x: -crop.x.to_f64() * z, y: -crop.y.to_f64() * z, w: e.edit.shape.w.to_f64() * z, h: e.edit.shape.h.to_f64() * z })
         if e.edit.now.backdrop is .Some(b) {
             let pad = b.pad.to_f64() * z
@@ -334,7 +378,7 @@ priv fn all_again(mut e: Editor) needs { Mac, std.Unsafe } { spoil(mut e, e.edit
 /// Lines in the picture keep their look at any resolution.
 priv fn thick(e: Editor, kind: core.Kind) -> f32 {
     let s = (core.SIZES[e.size].to_f64() * e.scale).to_f32()
-    match kind { .Marker => s * 5.0, .Step => s * 2.0 + 14.0, .Text => s * 4.0 + 16.0, _ => s }
+    match kind { .Marker => s * 5.0, .Step => s * 2.0 + 14.0, .Text => s * 4.0 + 16.0, .Detail => s * 8.0 + 40.0, _ => s }
 }
 
 /// Gives a text or step its letters.
@@ -355,7 +399,7 @@ pub fn end_text(mut e: Editor) -> Outcome needs { Mac, std.Unsafe } {
     let _ = Mac.focus(e.window, e.view)
     if text.trim().is_empty() { return .Nothing }
     e.edit.remember()
-    let m = core.Mark.new(.Text, e.field_at, core.COLORS[e.color], thick(e, .Text))
+    let m = core.Mark.new(.Text, e.field_at, ink(e), thick(e, .Text))
     m.text = text
     write(mut m)
     spoil(mut e, e.edit.touched(m))
@@ -373,7 +417,7 @@ priv fn begin_text(mut e: Editor, p: core.Pt) needs { Mac, std.Unsafe } {
     Mac.set_ground(f, false)
     Mac.set_ring(f, 1)
     Mac.set_font(f, Mac.bold(Mac.font_class(), size))
-    Mac.set_text_color(f, Mac.ns_color(Mac.color_class(), color(core.COLORS[e.color], 1.0)))
+    Mac.set_text_color(f, Mac.ns_color(Mac.color_class(), color(ink(e), 1.0)))
     Mac.set_target(f, e.hand)
     Mac.set_action(f, Mac.sel(c"use:"))
     let high = size * 1.4 + 4.0
@@ -391,7 +435,7 @@ priv fn restyle(mut e: Editor) -> Outcome needs { Mac, std.Unsafe } {
     e.edit.remember()
     let m = e.edit.now.marks[i].clone()
     let before = e.edit.touched(m)
-    m.color = core.COLORS[e.color]
+    m.color = ink(e)
     m.size = thick(e, m.kind)
     write(mut m)
     spoil(mut e, before)
@@ -402,8 +446,10 @@ priv fn restyle(mut e: Editor) -> Outcome needs { Mac, std.Unsafe } {
 
 /// Puts `m` in the place of mark `i` while it is being dragged.
 priv fn replace(mut e: Editor, i: u64, move m: core.Mark) {
-    spoil(mut e, e.edit.touched(e.edit.now.marks[i]))
-    spoil(mut e, e.edit.touched(m))
+    // While a spotlight moves, everything it reaches neither before nor after stays dark.
+    let all = e.edit.shape.area()
+    spoil(mut e, e.edit.now.marks[i].reach().within(all))
+    spoil(mut e, m.reach().within(all))
     e.edit.now.marks[i] = move m
 }
 
@@ -421,6 +467,7 @@ priv fn remove_chosen(mut e: Editor) -> Outcome needs { Mac, std.Unsafe } {
 pub fn step_back(mut e: Editor, back: bool) -> Outcome needs { Mac, std.Unsafe } {
     let went = if back { e.edit.undo() } else { e.edit.redo() }
     if !went { return .Nothing }
+    follow_turns(mut e)
     e.stale = true
     all_again(mut e)
     .Changed
@@ -454,7 +501,12 @@ priv fn straightened(kind: core.Kind, a: core.Pt, b: core.Pt) -> core.Pt {
 priv fn press_bar(mut e: Editor, part: core.BarPart) -> Outcome needs { Mac, std.Unsafe } {
     match part {
         .Slot { i } => { take_tool(mut e, e.fronts[i]); e.pressed = .Some((i, std.perf.now_ns() + core.LONG_PRESS * 1_000_000)); .Nothing }
-        .Color { i } => { e.color = i; show_bar(mut e); restyle(mut e) }
+        .Color { i } => {
+            if i == 6 { return .Colors }
+            e.color = i
+            show_bar(mut e)
+            restyle(mut e)
+        }
         .Size { i } => { e.size = i; show_bar(mut e); restyle(mut e) }
         .Backdrop => next_ground(mut e)
         .Undo => step_back(mut e, true)
@@ -498,11 +550,12 @@ pub fn mouse_down(mut e: Editor, x: f64, y: f64) -> Outcome needs { Mac, std.Uns
             lay_out(mut e)
         }
         .Crop => { e.edit.chosen = .None; e.drag = .Cropping }
-        .Draw { kind } => {
+        .Draw { kind } | .Fill { kind } => {
             e.edit.chosen = .None
             if kind is .Text { begin_text(mut e, p); lay_out(mut e); return .Nothing }
             e.edit.remember()
-            let m = core.Mark.new(kind, p, core.COLORS[e.color], thick(e, kind))
+            let m = core.Mark.new(kind, p, ink(e), thick(e, kind))
+            m.filled = e.tool is .Fill { .. }
             if kind is .Step { m.number = e.edit.next_step(); write(mut m) }
             spoil(mut e, e.edit.touched(m))
             e.edit.now.marks.push(move m)
@@ -669,7 +722,10 @@ priv fn editor_key(mut e: Editor, event: Obj) -> Outcome needs { Mac, std.Unsafe
             e.edit.chosen = .Some(e.edit.now.marks.len() - 1)
             return finish_change(mut e)
         }
-        if key == "r" { e.edit.remember(); e.edit.now.half = !e.edit.now.half; return finish_change(mut e) }
+        if key == "r" { return turn_picture(mut e, 1) }
+        if key == "l" { return turn_picture(mut e, 3) }
+        if key == "t" { return .Read }
+        if key == "h" { e.edit.remember(); e.edit.now.half = !e.edit.now.half; return finish_change(mut e) }
         if key == "0" { e.glass = e.glass.zoomed(natural(e) / e.glass.zoom, middle_x, middle_y); lay_out(mut e) }
         if key == "1" { refit(mut e) }
         if key == "+" || key == "=" { e.glass = e.glass.zoomed(1.5, middle_x, middle_y); lay_out(mut e) }

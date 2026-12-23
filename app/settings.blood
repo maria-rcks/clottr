@@ -52,7 +52,7 @@ pub fn open_settings(prefs: Prefs, hand: Obj, quiet: bool) -> Settings needs { M
             .Check => {
                 let k = Mac.check_box(Mac.button_class(), ns(line.text), hand, act)
                 let state = if i == core.SET_COPY { prefs.copy } else if i == core.SET_PREVIEW { prefs.preview } else if i == core.SET_EDITOR { prefs.editor }
-                    else if i == core.SET_SAVE { prefs.save } else if i == core.SET_HALF { prefs.half } else if i == core.SET_SHADOW { prefs.shadow } else { login_is_on() }
+                    else if i == core.SET_SAVE { prefs.save } else if i == core.SET_HALF { prefs.half } else if i == core.SET_SHADOW { prefs.shadow } else if i == core.SET_BREAKS { prefs.breaks } else { login_is_on() }
                 Mac.set_state(k, on(state))
                 k
             }
@@ -90,6 +90,7 @@ pub fn change_setting(s: Settings, i: u64, mut prefs: Prefs) needs { Mac, std.Un
     if i == core.SET_SAVE { prefs.save = Mac.state(c) == 1; keep_switch(prefs.store, "save", prefs.save) }
     if i == core.SET_HALF { prefs.half = Mac.state(c) == 1; keep_switch(prefs.store, "half", prefs.half) }
     if i == core.SET_SHADOW { prefs.shadow = Mac.state(c) == 1; keep_switch(prefs.store, "shadow", prefs.shadow) }
+    if i == core.SET_BREAKS { prefs.breaks = Mac.state(c) == 1; keep_switch(prefs.store, "breaks", prefs.breaks) }
     if i == core.SET_FORMAT { prefs.format = Mac.chosen(c); keep(prefs.store, "format", "${prefs.format}") }
     if i == core.SET_NAME { read_name(s, mut prefs) }
     if i == core.SET_LOGIN {

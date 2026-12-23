@@ -109,7 +109,7 @@ pub fn thaw(o: Overlay) needs { Mac } {
 priv fn cut(v: f64, most: f64) -> f64 { if v < 0.0 { 0.0 } else if v > most { most } else { v } }
 
 /// Draws selection `a` (in pixels), its size, and the lens around pixel `p`.
-pub fn arrange(o: Overlay, s: Sight, a: Option<core.Area>, p: core.Point, lens: bool, frozen: bool) needs { Mac } {
+pub fn arrange(o: Overlay, s: Sight, a: Option<core.Area>, p: core.Point, lens: bool, frozen: bool, reads: bool) needs { Mac } {
     let k = s.zoom / o.scale
     let limit = core.Area { x: 0, y: 0, w: o.w.to_i64(), h: o.h.to_i64() }
     Mac.set_frame(o.picture, Rect { x: -s.ox * k, y: -s.oy * k, w: o.w * s.zoom, h: o.h * s.zoom })
@@ -131,7 +131,8 @@ pub fn arrange(o: Overlay, s: Sight, a: Option<core.Area>, p: core.Point, lens: 
     Mac.set_hidden(o.tag, a is .None)
     if a is .Some(sel) {
         Mac.set_frame(o.edge, Rect { x: r.x - 1.0, y: r.y - 1.0, w: r.w + 2.0, h: r.h + 2.0 })
-        let label = core.size_text(sel.w, sel.h)
+        // When text is wanted, its size doesn't matter.
+        let label = if reads { "Text" } else { core.size_text(sel.w, sel.h) }
         let shown = core.Area { x: r.x.to_i64(), y: r.y.to_i64(), w: r.w.to_i64(), h: r.h.to_i64() }
         let t = core.tag_place(shown, core.tag_width(label), core.TAG_H, core.TAG_GAP, limit)
         Mac.set_frame(o.tag, Rect { x: t.x.to_f64(), y: t.y.to_f64(), w: t.w.to_f64(), h: t.h.to_f64() })

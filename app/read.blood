@@ -1,0 +1,122 @@
+/// Text and QR codes in a picture, recognized by Apple's Vision.
+///
+/// Vision keeps its models in memory once they are loaded. So clottr starts itself a second time only to
+/// read, and what that took ends with it. The app that waits in the menu bar never loads Vision.
+namespace clottr
+
+/// Reads the picture at `path`. QR codes win over text, because whoever frames one wants its content.
+pub fn read_picture(path: str, breaks: bool) -> str needs { Mac, std.Unsafe } {
+    if Mac.load(c"/System/Library/Frameworks/Vision.framework/Vision", 1) == 0 { return "" }
+    let .Some(data) = Mac.data_file(Mac.data_class(), ns(path)) else { return "" }
+    let .Some(source) = Mac.picture_source(data, 0) else { return "" }
+    let .Some(image) = Mac.whole_picture(source, 0, 0) else { return "" }
+    let text = Mac.new(Mac.class_named(c"VNRecognizeTextRequest"))
+    Mac.set_care(text, 0)
+    Mac.set_correct(text, true)
+    Mac.set_any_language(text, true)
+    let codes = Mac.new(Mac.class_named(c"VNDetectBarcodesRequest"))
+    let both = Mac.new(Mac.array_class())
+    Mac.add(both, codes)
+    Mac.add(both, text)
+    let reader = Mac.init_reader(Mac.alloc(Mac.class_named(c"VNImageRequestHandler")), image, Mac.new(Mac.dictionary_class()))
+    if !Mac.read_all(reader, both, 0) { return "" }
+    let found: str = ""
+    if Mac.results(codes) is .Some(list) {
+        for i in 0..Mac.count(list) {
+            if Mac.payload(Mac.at(list, i)) is .Some(p) { if found.len() > 0 { found.push("\n") }; found.push(long_text_of(p)) }
+        }
+    }
+    if found.len() > 0 { return found }
+    let words: Vec<core.Word> = []
+    if Mac.results(text) is .Some(list) {
+        for i in 0..Mac.count(list) {
+            let one = Mac.at(list, i)
+            let best = Mac.best_words(one, 1)
+            if Mac.count(best) == 0 { continue }
+            let b = Mac.word_box(one)
+            // Vision counts from the bottom.
+            words.push(core.Word { text: long_text_of(Mac.word_text(Mac.at(best, 0))), x: b.x, y: 1.0 - b.y - b.h, w: b.w, h: b.h })
+        }
+    }
+    core.in_order(words, breaks)
+}
+
+/// A second clottr at work. `out` is where it writes to.
+@repr(C) @derive(Copy)
+pub struct Reading { task: Obj, out: Obj, mail: u64, path: Obj }
+
+/// Starts reading a PNG. The answer comes as a `READ` note with the text as data, to be released.
+pub fn start_reading(png: Obj, breaks: bool, mail: u64) -> bool needs { Mac, std.Unsafe } {
+    let folder = drop_folder()
+    let _ = Mac.make_folder(Mac.files(Mac.files_class()), ns(folder), true, 0, 0)
+    let path = Mac.retain(ns("$folder/reading ${std.perf.now_ns()}.png"))
+    if !Mac.write_file(png, path, false) { Mac.release(path); return false }
+    let task = Mac.new(Mac.task_class())
+    let pipe = Mac.pipe(Mac.pipe_class())
+    let words = Mac.autorelease(Mac.new(Mac.array_class()))
+    Mac.add(words, ns("--read"))
+    Mac.add(words, path)
+    Mac.add(words, ns(if breaks { "1" } else { "0" }))
+    Mac.set_program(task, Mac.program(Mac.bundle(Mac.bundle_class())))
+    Mac.set_words(task, words)
+    Mac.set_out(task, pipe)
+    if !Mac.launch(task, 0) { Mac.release(task); Mac.release(path); return false }
+    let slot = Mac.calloc(1, std.mem.size_of<Reading>())
+    std.ffi.MutPtr.from_raw<Reading>(slot).write(Reading { task, out: Mac.retain(Mac.pipe_end(pipe)), mail, path })
+    Mac.run_on(Mac.work_queue(25, 0), slot, Mac.on_listen())
+    true
+}
+
+/// Waits for the second clottr on a thread of macOS's, then hands its text to the main thread.
+@c_fn("clottr_listen")
+pub fn listen_to(slot: u64) {
+    provide { std.Unsafe, Mac } {
+        let pool = Mac.pool_push()
+        defer Mac.pool_pop(pool)
+        let r = std.ffi.Ptr.from_raw<Reading>(slot).read()
+        let text = Mac.retain(Mac.read_to_end(r.out))
+        Mac.wait_exit(r.task)
+        let _ = Mac.remove_file(Mac.files(Mac.files_class()), r.path, 0)
+        Mac.release(r.task)
+        Mac.release(r.path)
+        std.ffi.MutPtr.from_raw<Reading>(slot).write(Reading { out: text, ..r })
+        Mac.release(r.out)
+        Mac.run_on(Obj { raw: Mac.main_queue().raw() }, slot, Mac.on_heard())
+    }
+}
+
+@c_fn("clottr_heard")
+pub fn heard(slot: u64) {
+    provide { std.Unsafe, Mac } {
+        let r = std.ffi.Ptr.from_raw<Reading>(slot).read()
+        Mac.free(slot)
+        push(r.mail, READ, r.out.raw)
+    }
+}
+
+/// A short line at the bottom of the screen that goes by itself.
+pub struct Toast { panel: Obj, until: u64 }
+
+pub fn open_toast(cls: Obj, text: str, free: Rect, scale: f64, quiet: bool) -> Toast needs { Mac } {
+    let w = core.toast_width(text)
+    let h = core.TOAST_H
+    let (panel, root) = new_panel(cls, Rect { x: free.x + (free.w - w.to_f64()) / 2.0, y: free.y + 48.0, w: w.to_f64(), h: h.to_f64() }, 25)
+    Mac.ignore_mouse(panel, true)
+    Mac.set_layer_color(root, color(core.GROUND, 0.95))
+    Mac.set_radius(root, h.to_f64() / 2.0)
+    let words = Mac.new(Mac.text_class())
+    Mac.add_layer(root, words)
+    Mac.release(words)
+    Mac.set_contents_scale(words, scale)
+    Mac.set_font(words, Mac.digits(Mac.font_class(), 13.0, 0.0))
+    Mac.set_font_size(words, 13.0)
+    Mac.set_ink(words, color(core.INK, 1.0))
+    Mac.set_align(words, ns("center"))
+    Mac.set_cut(words, ns("end"))
+    Mac.set_frame(words, Rect { x: 14.0, y: 8.0, w: w.to_f64() - 28.0, h: 18.0 })
+    Mac.set_text(words, ns(text))
+    if !quiet { Mac.show(panel) }
+    Toast { panel, until: std.perf.now_ns() + 2_000_000_000 }
+}
+
+pub fn close_toast(move t: Toast) needs { Mac } { Mac.close(t.panel); Mac.release(t.panel) }

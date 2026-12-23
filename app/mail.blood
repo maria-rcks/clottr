@@ -14,6 +14,8 @@ pub const PACKED: u64 = 5
 pub const USED: u64 = 6
 /// A file to open. The value is its path, to be released.
 pub const OPENED: u64 = 7
+/// Text was recognized. The value is data to be released.
+pub const READ: u64 = 8
 const NOTES: u64 = 64
 
 pub fn new_mail() -> u64 needs { Mac } { Mac.calloc(2 + 2 * NOTES, 8) }
@@ -90,7 +92,7 @@ pub fn provide_kind(this: Obj, _cmd: Obj, board: Obj, kind: Obj) {
 
 /// The one object that buttons, menus, the clipboard and notifications talk to.
 pub fn make_hand(mail: u64) -> Obj needs { Mac } {
-    if Mac.keep_strip().is_null() || Mac.keep_png().is_null() || Mac.keep_paint().is_null() || Mac.keep_frame().is_null() || Mac.keep_ground().is_null() || Mac.keep_half().is_null() || Mac.keep_clear().is_null() || Mac.keep_snap().is_null() { return Obj { raw: 0 } }
+    if Mac.keep_strip().is_null() || Mac.keep_png().is_null() || Mac.keep_paint().is_null() || Mac.keep_frame().is_null() || Mac.keep_ground().is_null() || Mac.keep_half().is_null() || Mac.keep_clear().is_null() || Mac.keep_turn().is_null() || Mac.keep_snap().is_null() { return Obj { raw: 0 } }
     let cls = Mac.class_pair(Mac.object_class(), c"ClottrHand", 0)
     let _ = Mac.class_field(cls, c"mail", 8, 3, c"Q")
     let _ = Mac.class_field(cls, c"job", 8, 3, c"Q")

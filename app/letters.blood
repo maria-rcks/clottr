@@ -92,9 +92,9 @@ pub fn image_of_pixels(px: [u32], w: u64, h: u64) -> Option<Obj> needs { Mac } {
 }
 
 /// One of clottr's signs as an image, `points` wide on a screen of `scale`. The caller owns it.
-pub fn sign(path: str, grid: f32, points: f64, scale: f64, ink: u32) -> Option<Obj> needs { Mac } {
+pub fn sign(path: str, grid: f32, points: f64, scale: f64, ink: u32, solid: bool) -> Option<Obj> needs { Mac } {
     let n = (points * scale).to_u64()
-    let l = core.drawn_sign(path, grid, n, if path == core.SIGN_PIXELATE || path == core.LOGO { 0.0 } else { core.SIGN_LINE })
+    let l = core.drawn_sign(path, grid, n, if solid { 0.0 } else { core.SIGN_LINE })
     let px: Vec<u32> = Vec.with_capacity(n * n)
     for c in l.cover {
         // Premultiplied, as layers want it.
@@ -105,8 +105,9 @@ pub fn sign(path: str, grid: f32, points: f64, scale: f64, ink: u32) -> Option<O
 }
 
 /// A sign as a layer of its own.
-pub fn sign_layer(parent: Obj, a: Rect, path: str, scale: f64) needs { Mac } {
+pub fn sign_layer(parent: Obj, a: Rect, path: str, scale: f64) needs { Mac } { tool_layer(parent, a, path, false, scale) }
+pub fn tool_layer(parent: Obj, a: Rect, path: str, solid: bool, scale: f64) needs { Mac } {
     let face = new_layer(parent)
     Mac.set_frame(face, a)
-    if sign(path, core.SIGN_GRID, a.w, scale, core.INK) is .Some(s) { Mac.set_contents(face, s); Mac.release(s) }
+    if sign(path, core.SIGN_GRID, a.w, scale, core.INK, solid) is .Some(s) { Mac.set_contents(face, s); Mac.release(s) }
 }

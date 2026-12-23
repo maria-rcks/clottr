@@ -72,6 +72,62 @@ pub fn half_at(px: [u32], w: u64, h: u64, mut out: [u32]) { core.halved_into(px,
 @c_fn("clottr_clear")
 pub fn clear_at(px: [u32], w: u64, h: u64, row: u64) -> bool { core.is_clear(px, core.Shape { w, h, row }) }
 
+@c_fn("clottr_turn")
+pub fn turn_at(px: [u32], w: u64, h: u64, row: u64, mut out: [u32], out_row: u64) { core.turned_into(px, core.Shape { w, h, row }, mut out, out_row) }
+
+/// `base` turned clockwise by a quarter, as a new surface. The old one goes.
+pub fn turned(base: Obj) -> Option<Obj> needs { Mac, std.Unsafe } {
+    let w = Mac.surface_width(base)
+    let h = Mac.surface_height(base)
+    let .Some(to) = new_surface(h, w) else { return .None }
+    let _ = Mac.lock(base, 1, 0)
+    let _ = Mac.lock(to, 0, 0)
+    Mac.turn(Mac.base(base), surface_count(base), w, h, surface_row(base), Mac.base(to), surface_count(to), surface_row(to))
+    let _ = Mac.unlock(to, 0, 0)
+    let _ = Mac.unlock(base, 1, 0)
+    Mac.release(base)
+    .Some(to)
+}
+
+/// One of several tiles to paint at the same time.
+@repr(C) @derive(Copy)
+pub struct TileWork { px: u64, count: u64, w: u64, h: u64, row: u64, marks: u64, view: Spot, out: u64, out_n: u64, out_row: u64 }
+
+@c_fn("clottr_tile")
+pub fn paint_one(work: u64, i: u64) {
+    provide { std.Unsafe, Mac } {
+        let t = std.ffi.Ptr.from_raw<TileWork>(work).read_at(i)
+        Mac.paint(t.px, t.count, t.w, t.h, t.row, t.marks, t.view, t.out, t.out_n, t.out_row)
+    }
+}
+
+/// Paints several parts at once, each into a surface of its own, on as many threads as macOS has to spare.
+pub fn paint_tiles(base: Obj, marks: [core.Mark], views: [core.Area], into: [Obj]) needs { Mac, std.Unsafe } {
+    let work = Mac.calloc(views.len(), std.mem.size_of<TileWork>())
+    let at = std.ffi.MutPtr.from_raw<TileWork>(work)
+    let _ = Mac.lock(base, 1, 0)
+    for i in 0..views.len() {
+        let v = views[i]
+        let _ = Mac.lock(into[i], 0, 0)
+        // Each thread needs a list of its own. Marks are small.
+        let own: Vec<core.Mark> = []
+        for m in marks { own.push(m.clone()) }
+        let row = surface_row(into[i])
+        at.write_at(i, TileWork {
+            px: Mac.base(base), count: surface_count(base), w: Mac.surface_width(base), h: Mac.surface_height(base), row: surface_row(base),
+            marks: std.hot.box_new_shared<Vec<core.Mark>>(move own), view: Spot { x: v.x, y: v.y, w: v.w, h: v.h }, out: Mac.base(into[i]), out_n: surface_count(into[i]), out_row: row,
+        })
+    }
+    Mac.apply(views.len(), 0, work, Mac.on_tile())
+    for i in 0..views.len() {
+        let gone = std.hot.box_into_inner<Vec<core.Mark>>(at.read_at(i).marks)
+        let _ = gone.len()
+        let _ = Mac.unlock(into[i], 0, 0)
+    }
+    let _ = Mac.unlock(base, 1, 0)
+    Mac.free(work)
+}
+
 /// Paints the part `view` of the surface with `marks` into memory at `out`.
 pub fn paint(base: Obj, mut marks: Vec<core.Mark>, view: core.Area, out: u64, out_row: u64) needs { Mac } {
     let list = std.hot.box_new<Vec<core.Mark>>(move std.mem.take(mut marks))

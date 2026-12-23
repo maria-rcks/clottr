@@ -10,6 +10,9 @@ const DO_SETTINGS: u64 = 5
 const DO_QUIT: u64 = 6
 const DO_OPEN: u64 = 7
 const DO_PASTE: u64 = 8
+pub const DO_READ: u64 = 9
+/// What the five shortcuts do.
+const SHORTCUTS: [u64; 5] = [DO_AREA, DO_WINDOW, DO_SCREEN, DO_AGAIN, DO_READ]
 
 pub struct Screen { id: u32, ready: Option<Ready>, overlay: Overlay, frame: Rect, free: Rect, scale: f64, shape: core.Shape, shot: Option<Picture> }
 
@@ -22,6 +25,8 @@ pub struct Pick {
     x: f64, y: f64, sight: Sight
     /// Modifiers still held from the shortcut. They count only after they were let go once.
     stale: u64, flags: u64, lens: bool, moving: bool
+    /// Whether the text in the selection is wanted, not the picture.
+    reads: bool
     /// When the button came up, if the picture wasn't there yet.
     released: u64
 }
@@ -34,13 +39,15 @@ pub struct App {
     wanted: u64, asked: u64, last: Option<(u64, core.Area)>
     /// None or one of each.
     previews: Vec<Preview>, settings: Vec<Settings>
-    editors: Vec<Editor>
+    editors: Vec<Editor>, toasts: Vec<Toast>
+    /// Jobs whose PNG is only for reading, and the window that a color is chosen for.
+    to_read: Vec<u64>, coloring: u64
     timer: u64, tidy_at: u64, quiet: bool, jobs: u64, finished: Option<Job>
 }
 
 const NO_PICK: Pick = Pick {
     windows: false, screen: 0, begun: 0, from: .None, at: core.Point { x: 0, y: 0 }, area: .None, window: 0, x: 0.0, y: 0.0,
-    sight: Sight { ox: 0.0, oy: 0.0, zoom: 1.0 }, stale: 0, flags: 0, lens: true, moving: false, released: 0,
+    sight: Sight { ox: 0.0, oy: 0.0, zoom: 1.0 }, stale: 0, flags: 0, lens: true, moving: false, reads: false, released: 0,
 }
 
 /// Prepares everything a shortcut will need. Quiet, it shows nothing and uses `board` instead of the clipboard.
@@ -57,14 +64,14 @@ pub fn start(quiet: bool, board: Obj) -> App needs { Mac, std.Unsafe, objc.Block
     let a = App {
         app, hand, mail, board, panel_class: make_panel_class(), item: Obj { raw: 0 },
         prefs: load_prefs(store), hotkeys: [], screens: [], picking: false, pick: NO_PICK, found: [],
-        wanted: 0, asked: 0, last: .None, previews: [], settings: [], editors: [], timer: 0, tidy_at: 0, quiet, jobs: 0, finished: .None,
+        wanted: 0, asked: 0, last: .None, previews: [], settings: [], editors: [], toasts: [], to_read: [], coloring: 0, timer: 0, tidy_at: 0, quiet, jobs: 0, finished: .None,
     }
     Mac.observe(Mac.center(Mac.center_class()), hand, Mac.sel(c"screens:"), ns("NSApplicationDidChangeScreenParametersNotification"), 0)
     if !quiet {
         let item = Mac.retain(Mac.bar_item(Mac.bar(Mac.bar_class()), -2.0))
         let button = Mac.button(item)
         // Only its shape counts: macOS colors it to suit the menu bar.
-        if sign(core.LOGO, 64.0, 18.0, 2.0, 0) is .Some(drop) {
+        if sign(core.LOGO, 64.0, 18.0, 2.0, 0, true) is .Some(drop) {
             let image = Mac.init_cg_image(Mac.alloc(Mac.image_class()), drop, Spot2 { x: 18.0, y: 18.0 })
             Mac.release(drop)
             Mac.set_template(image, true)
@@ -88,21 +95,21 @@ priv fn quiet_store() -> Obj needs { Mac } {
 /// Registers the shortcuts and writes them into the menu.
 pub fn take_keys(mut a: App) needs { Mac } {
     drop_keys(mut a)
-    for i in 0u64..4 {
+    for i in 0u64..5 {
         if !a.prefs.keys[i].set { continue }
         if register((i + 1).to_u32(), a.prefs.keys[i].code, a.prefs.keys[i].carbon()) is .Ok(k) { a.hotkeys.push(k) }
     }
     if a.quiet { return }
     let menu = Mac.new(Mac.menu_class())
-    for (name, tag) in [("Area", DO_AREA), ("Window", DO_WINDOW), ("Screen", DO_SCREEN), ("Same Area", DO_AGAIN), ("Screen in 3 Seconds", DO_LATER), ("", 0), ("Open…", DO_OPEN), ("Open from Clipboard", DO_PASTE), ("", 0), ("Settings…", DO_SETTINGS), ("", 0), ("Quit clottr", DO_QUIT)] {
+    for (name, tag) in [("Area", DO_AREA), ("Window", DO_WINDOW), ("Screen", DO_SCREEN), ("Same Area", DO_AGAIN), ("Read Text", DO_READ), ("Screen in 3 Seconds", DO_LATER), ("", 0), ("Open…", DO_OPEN), ("Open from Clipboard", DO_PASTE), ("", 0), ("Settings…", DO_SETTINGS), ("", 0), ("Quit clottr", DO_QUIT)] {
         if name.is_empty() { Mac.add_item(menu, Mac.separator(Mac.item_class())); continue }
         let one = Mac.init_item(Mac.alloc(Mac.item_class()), ns(name), Mac.sel(c"act:"), ns(""))
         Mac.set_target(one, a.hand)
         Mac.set_tag(one, tag.to_i64())
-        if tag < 4 && a.prefs.keys[tag].set {
-            Mac.set_item_key(one, Mac.lower(ns(a.prefs.keys[tag].label)))
-            Mac.set_item_mods(one, a.prefs.keys[tag].mods)
-        }
+        for k in 0u64..5 { if SHORTCUTS[k] == tag && a.prefs.keys[k].set {
+            Mac.set_item_key(one, Mac.lower(ns(a.prefs.keys[k].label)))
+            Mac.set_item_mods(one, a.prefs.keys[k].mods)
+        } }
         Mac.add_item(menu, one)
         Mac.release(one)
     }
@@ -244,7 +251,7 @@ pub fn place(mut a: App) needs { Mac, std.Unsafe } {
         for i in 0..a.screens.len() {
             let mine = i == a.pick.screen
             let frozen = a.screens[i].shot is .Some(_)
-            arrange(a.screens[i].overlay, if mine { a.pick.sight } else { WHOLE }, if mine { a.pick.area } else { .None }, to, mine && a.pick.lens && a.pick.from is .Some(_) && !a.pick.windows, frozen)
+            arrange(a.screens[i].overlay, if mine { a.pick.sight } else { WHOLE }, if mine { a.pick.area } else { .None }, to, mine && a.pick.lens && a.pick.from is .Some(_) && !a.pick.windows, frozen, a.pick.reads)
         }
     }
 }
@@ -271,7 +278,14 @@ pub fn end_pick(mut a: App) needs { Mac } {
     if !a.quiet { Mac.use_cursor(Mac.arrow(Mac.cursor_class())) }
 }
 
-priv fn send_off(mut a: App, p: Picture, screen: u64, area: core.Area, window: bool, released: u64) needs { Mac, std.Unsafe } {
+pub fn send_off(mut a: App, p: Picture, screen: u64, area: core.Area, window: bool, released: u64) needs { Mac, std.Unsafe } {
+    if a.pick.reads {
+        // The clipboard waits for the text.
+        a.pick.reads = false
+        a.to_read.push(start_job(p, Spot { x: area.x, y: area.y, w: area.w, h: area.h }, window, 0, a.screens[screen].scale.to_u64(), false, 0, a.mail, a.board, a.hand, released))
+        a.jobs += 1
+        return
+    }
     let scale = a.screens[screen].scale.to_u64()
     let small = if a.prefs.preview { core.PREVIEW_W.to_u64() * scale } else { 0 }
     let reach = if window && a.prefs.shadow { 32 * scale } else { 0 }
@@ -303,6 +317,8 @@ priv fn shoot_now(mut a: App, wanted: u64) needs { Mac, std.Unsafe, objc.BlockRu
     let screen = if wanted == 2 { match a.last { .Some(l) => l.0, .None => { begin_pick(mut a, false); return } } } else { under }
     if screen >= a.screens.len() { return }
     a.wanted = wanted
+    // Left over if reading was called off.
+    a.pick.reads = false
     a.asked = std.perf.now_ns()
     if a.screens[screen].ready is .Some(r) { shoot(r, a.mail, screen) }
 }
@@ -345,6 +361,16 @@ priv fn job_done(mut a: App, job: u64) needs { Mac, std.Unsafe } {
     a.finished = .Some(j)
     if j.data == 0 { return }
     let png = Obj { raw: j.data }
+    let k = a.to_read.len()
+    while k > 0 {
+        k -= 1
+        if a.to_read[k] == job {
+            let _ = a.to_read.swap_remove(k) catch { std.NotFound {} => 0 }
+            if !start_reading(png, a.prefs.breaks, a.mail) { toast(mut a, "No text") }
+            Mac.release(png)
+            return
+        }
+    }
     if j.sheet != 0 { Mac.release(png); return }
     let saved: str = ""
     if a.prefs.save && !a.quiet { if save_picture(png, a.prefs, a.prefs.folder) is .Some(path) { saved = path } }
@@ -364,6 +390,26 @@ priv fn job_done(mut a: App, job: u64) needs { Mac, std.Unsafe } {
     }
     if j.small != 0 { Mac.release(Obj { raw: j.small }) }
     Mac.release(png)
+}
+
+/// Says something short on the screen with the pointer.
+pub fn toast(mut a: App, text: str) needs { Mac } {
+    drop_toasts(mut a)
+    if a.screens.len() == 0 { return }
+    let (at, _x, _y) = pointer(a)
+    a.toasts.push(open_toast(a.panel_class, text, a.screens[at].free, a.screens[at].scale, a.quiet))
+}
+pub fn drop_toasts(mut a: App) needs { Mac } { while a.toasts.len() > 0 { let t = a.toasts.pop() catch { std.NotFound {} => { return } }; close_toast(move t) } }
+
+/// The recognized text goes to the clipboard, and its beginning to the screen.
+priv fn text_came(mut a: App, data: Obj) needs { Mac, std.Unsafe } {
+    let text = Mac.autorelease(Mac.init_text(Mac.alloc(Mac.string_class()), data, 4))
+    Mac.release(data)
+    let said = long_text_of(text)
+    if said.trim().is_empty() { toast(mut a, "No text"); return }
+    let _ = Mac.clear_board(a.board)
+    let _ = Mac.set_string(a.board, text, ns("public.utf8-plain-text"))
+    toast(mut a, core.short_note(said, 48))
 }
 
 /// Opens the editor on the screen with the pointer.
@@ -387,6 +433,24 @@ priv fn copy_edited(mut a: App, i: u64) needs { Mac, std.Unsafe } {
 }
 
 priv fn png_scale(e: Editor) -> u64 { let s = e.scale.to_u64(); if e.edit.now.half && s > 1 { s / 2 } else { s } }
+
+/// macOS's own panel for colors. What is chosen there comes back like the use of a control.
+priv fn choose_color(mut a: App, i: u64) needs { Mac } {
+    let panel = Mac.color_panel(Mac.colors_class())
+    a.coloring = a.editors[i].window.raw
+    Mac.set_continuous(panel, false)
+    Mac.set_panel_target(panel, a.hand)
+    Mac.set_panel_action(panel, Mac.sel(c"use:"))
+    if !a.quiet { Mac.show_key(panel, 0) }
+}
+
+priv fn color_chosen(mut a: App, panel: Obj) needs { Mac, std.Unsafe } {
+    let .Some(c) = Mac.color_in(Mac.panel_color(panel), Mac.srgb(Mac.space_class())) else { return }
+    let .Some(i) = editor_of(a, a.coloring) else { return }
+    let o = take_color(mut a.editors[i], byte_of(Mac.red(c)) << 16 | byte_of(Mac.green(c)) << 8 | byte_of(Mac.blue(c)))
+    after_edit(mut a, i, o)
+}
+priv fn byte_of(v: f64) -> u32 { std.num.clamp<f64>((v * 255.0).round(), 0.0, 255.0).to_u32() }
 
 /// Drags the picture as it is now out of the editor, as a file.
 priv fn editor_out(mut a: App, i: u64, e: Obj) needs { Mac, std.Unsafe } {
@@ -418,6 +482,14 @@ pub fn drop_editor(mut a: App, i: u64) -> (i64, i64) needs { Mac, std.Unsafe } {
 pub fn after_edit(mut a: App, i: u64, what: Outcome) needs { Mac, std.Unsafe } {
     match what {
         .Nothing | .DragOut => {}
+        .Colors => choose_color(mut a, i)
+        .Read => {
+            let .Some(f) = picture_now(mut a.editors[i]) else { return }
+            let png = Obj { raw: png_of_sheet(f, false, 1) }
+            drop_sheet(f)
+            if png.raw == 0 || !start_reading(png, a.prefs.breaks, a.mail) { toast(mut a, "No text") }
+            if png.raw != 0 { Mac.release(png) }
+        }
         .Changed => copy_edited(mut a, i)
         .Close => { let _ = drop_editor(mut a, i) }
         .Save | .SaveAs => {
@@ -476,19 +548,22 @@ pub fn act_on(mut a: App, what: u64) needs { Mac, std.Unsafe, objc.BlockRuntime 
             for kind in ["public.png", "public.jpeg", "public.tiff"] { if got is .None { got = Mac.data_for(a.board, ns(kind)) } }
             open_data(mut a, got)
         }
+        9 => { begin_pick(mut a, false); a.pick.reads = a.picking }
         _ => {}
     }
 }
 
 /// A control in the settings or the editor's text field was used. One that is gone by now means nothing.
 pub fn used(mut a: App, control: u64) needs { Mac, std.Unsafe } {
+    // The panel exists only after somebody asked for it.
+    if a.coloring != 0 { let panel = Mac.color_panel(Mac.colors_class()); if panel.raw == control { color_chosen(mut a, panel); return } }
     for i in 0..a.editors.len() {
         if a.editors[i].field is .Some(f) { if f.raw == control { let o = end_text(mut a.editors[i]); after_edit(mut a, i, o); return } }
     }
     if a.settings.len() == 0 { return }
     for i in 0..a.settings[0].controls.len() {
         if a.settings[0].controls[i].raw != control { continue }
-        if i <= core.SET_AGAIN {
+        if i <= core.SET_TEXT {
             // The old shortcuts rest while a new one is typed, or they would start a capture.
             drop_keys(mut a)
             a.settings[0].recording = .Some(i)
@@ -538,6 +613,7 @@ priv fn pick_key(mut a: App, e: Obj) needs { Mac, std.Unsafe, objc.BlockRuntime 
     match code {
         53 => end_pick(mut a)
         37 => { a.pick.lens = !a.pick.lens; place(mut a) }
+        17 => { a.pick.reads = !a.pick.reads; place(mut a) }
         36 => {
             if !a.pick.windows { a.pick.area = .Some(a.screens[a.pick.screen].shape.area()) }
             finish_pick(mut a, std.perf.now_ns())
@@ -609,7 +685,7 @@ priv fn pick_event(mut a: App, kind: u64, e: Obj) needs { Mac, std.Unsafe, objc.
 pub fn read_notes(mut a: App) needs { Mac, std.Unsafe, objc.BlockRuntime } {
     while pop(a.mail) is .Some(n) {
         match n.kind {
-            1 => act_on(mut a, n.value - 1)
+            1 => if n.value >= 1 && n.value <= 5 { act_on(mut a, SHORTCUTS[n.value - 1]) }
             2 => act_on(mut a, n.value)
             3 => { if a.picking { end_pick(mut a) }; build_screens(mut a) }
             4 => {
@@ -619,6 +695,7 @@ pub fn read_notes(mut a: App) needs { Mac, std.Unsafe, objc.BlockRuntime } {
             }
             5 => job_done(mut a, n.value)
             6 => used(mut a, n.value)
+            8 => text_came(mut a, Obj { raw: n.value })
             _ => {
                 let path = Obj { raw: n.value }
                 open_data(mut a, Mac.data_file(Mac.data_class(), path))
@@ -650,6 +727,7 @@ pub fn turn(mut a: App, until: u64) needs { Mac, std.Unsafe, objc.BlockRuntime }
     let wake = until
     if a.timer != 0 && (wake == 0 || a.timer < wake) { wake = a.timer }
     if a.previews.len() > 0 && !a.previews[0].hover && !a.quiet && (wake == 0 || a.previews[0].until < wake) { wake = a.previews[0].until }
+    if a.toasts.len() > 0 && !a.quiet && (wake == 0 || a.toasts[0].until < wake) { wake = a.toasts[0].until }
     for e in a.editors { if e.pressed is .Some(p) { if wake == 0 || p.1 < wake { wake = p.1 } } }
     if a.tidy_at != 0 && (wake == 0 || a.tidy_at < wake) { wake = a.tidy_at }
     let now = std.perf.now_ns()
@@ -689,6 +767,7 @@ pub fn turn(mut a: App, until: u64) needs { Mac, std.Unsafe, objc.BlockRuntime }
     if a.timer != 0 && after >= a.timer { a.timer = 0; shoot_now(mut a, 1) }
     if a.previews.len() > 0 && !a.quiet && !a.previews[0].hover && after >= a.previews[0].until { drop_previews(mut a) }
     if a.tidy_at != 0 && after >= a.tidy_at { a.tidy_at = 0; tidy() }
+    if a.toasts.len() > 0 && !a.quiet && after >= a.toasts[0].until { drop_toasts(mut a) }
     for i in 0..a.editors.len() { if a.editors[i].pressed is .Some(p) { if after >= p.1 { bring_out(mut a.editors[i], p.0) } } }
     let i = a.editors.len()
     while i > 0 && !a.quiet {

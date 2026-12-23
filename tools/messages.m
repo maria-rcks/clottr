@@ -29,8 +29,8 @@ int main(int argc, char **argv) {
             Class cls = objc_getClass(p[1].UTF8String);
             SEL sel = sel_registerName(p[2].UTF8String);
             Method m = !cls ? NULL : [p[0] isEqual:@"+"] ? class_getClassMethod(cls, sel) : class_getInstanceMethod(cls, sel);
-            // Some classes, like NSString, hand out an object of another class that does the work.
-            if (cls && !m && [p[2] hasPrefix:@"init"]) {
+            // Some classes, like NSString and NSTask, hand out an object of another class that does the work.
+            if (cls && !m && [p[0] isEqual:@"-"]) {
                 id one = ((id (*)(id, SEL))objc_msgSend)((id)cls, @selector(alloc));
                 m = class_getInstanceMethod(object_getClass(one), sel);
             }
