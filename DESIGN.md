@@ -36,7 +36,11 @@ Blur and pixelate are made from one average color per square, so two texts with 
 
 Marks snap to the edges and middles of the picture and of other marks, and a thin line shows to what.
 
-The bar has nine places. A long press or a right click brings out the relatives of a tool, and a letter reaches each directly: V C A L R O P H T N B X E S, F and G for filled shapes, M for blurring only text, D for an enlarged detail. What a detail shows is taken after blurring.
+The bar has nine places. A long press or a right click brings out the relatives of a tool, and a letter reaches each directly: V C A L R O P H T N B X E S, F and G for filled shapes, Q, W and Y for hand-drawn ones, M for blurring only text, D for an enlarged detail. What a detail shows is taken after blurring.
+
+Pasted pictures lie one after the other in a store that only grows. A mark only says which part of it is its own, so undo has no pixels to keep. They are laid onto a copy of the page before anything else is painted, so a blur over a pasted picture hides it like the page itself.
+
+A hand-drawn line is the clean one seen through a slight wobble, painted twice. The wobble belongs to the mark and moves with it.
 
 Turning turns the original in memory and moves the marks along, so undo only has to turn it back.
 
@@ -78,7 +82,7 @@ What clottr prepared for a display can be out of date after sleep. When the Mac 
 
 ## Earlier captures
 
-Off by default, because a kept original still shows what was blurred. The settings say so next to the switch. Switched on, the last 10 captures lie in `~/Library/Application Support/clottr/earlier`, each as PNG with its marks in a file beside it, and open from the menu with every mark still editable. Switching it off deletes them at once.
+Off by default, because a kept original still shows what was blurred. The settings say so next to the switch. Switched on, the last 10 captures lie in `~/Library/Application Support/clottr/earlier`, each as PNG with its marks, and any pictures pasted onto it, in files beside it, and open from the menu with every mark still editable. Switching it off deletes them at once.
 
 The marks have a format of their own with a version (`core/keep.blood`). Later versions have to read it, so its numbers never change their meaning. A broken file is refused, and the picture opens without marks.
 

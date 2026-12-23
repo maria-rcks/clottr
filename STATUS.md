@@ -13,17 +13,19 @@ On an Apple M2 with macOS 27.3, by `link.sh` and `run.sh --test`, all with hidde
 - Three quick changes in a row always leave the last one on the clipboard.
 - Earlier captures reopen with their marks, and are deleted when that is switched off.
 - Colors, distances, pins, and every switch in the settings.
+- A second process was crashed in five ways, and each time the picture it was working on was saved pixel by pixel.
+- Printing, into a PDF.
 - Text and QR codes are read in processes of their own, and their memory goes with them.
 - A made-up page of 5,610 lines with a header is scrolled down and up and comes out pixel by pixel.
 
 By hand: the permission question, capturing and pasting.
 
-On Linux: everything in `core`, among it 24,000 random editing sessions with the oddest sizes, and joining made-up scrolling pages in about 700 uneven steps, with a header, a footer and a table of equal lines, pixel by pixel.
+On Linux: everything in `core`, among it 44,000 random editing sessions with the oddest sizes, and joining made-up scrolling pages in about 700 uneven steps, with a header, a footer and a table of equal lines, pixel by pixel.
 
 ## Not tried yet
 
+- **Pictures pasted onto another one, and hand-drawn marks.** Tested on Linux, not yet on a Mac.
 - **Scrolling a real page.**
-- **Surviving a crash on a Mac.** A second process was crashed in five ways. Four of the pictures were saved pixel by pixel. The fifth, one that was just being made, was lost, because another thread freed it too early. That is fixed and was tried 24 times on Linux, but not yet on a Mac.
 - Waking up, unlocking and closing the lid.
 - Printing on paper.
 - Dragging a picture out into other apps, and opening one from Finder while clottr isn't running.

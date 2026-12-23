@@ -48,7 +48,7 @@ A click on the small preview opens the editor. So does a picture from the menu, 
 
 | In the editor | |
 |---|---|
-| Letters | tools: V C A L R O P H T N B X E S, filled F G, only text M, detail D, ruler U |
+| Letters | tools: V C A L R O P H T N B X E S, filled F G, only text M, detail D, ruler U, hand-drawn Q W Y |
 | Shift | straight lines, squares |
 | Option | snap to edges in the picture |
 | Command | snap to nothing |
@@ -59,6 +59,7 @@ A click on the small preview opens the editor. So does a picture from the menu, 
 | ⌘R, ⌘L | turn right, left |
 | ⌘T | read the text in it |
 | ⌘N | add another capture |
+| ⌘V | paste a picture onto it. The three sizes make it see-through |
 | ⌘P | pin it above all windows |
 | ⌥⌘P | print |
 | ⌘H | half size |
@@ -74,11 +75,11 @@ Should clottr ever crash, it writes the picture you were working on to its own f
 
 ## Not there yet
 
-Scrolling by itself, a hand-drawn style, pictures on top of a picture, before-and-after GIFs, uploading, and `clottr://` addresses for launchers. [FEATURES.md](FEATURES.md) has the whole list.
+Scrolling by itself, before-and-after GIFs, uploading, and `clottr://` addresses for launchers. [FEATURES.md](FEATURES.md) has the whole list.
 
 ## Build
 
-There is no download yet. You need a Mac with Apple silicon, macOS 15 or later and Apple's command line tools, and a Linux machine on x86-64 with Blood 0.0.19, Clang, LLD, LLVM and Python 3.
+There is no download yet. You need a Mac with Apple silicon, macOS 15 or later and Apple's command line tools, and a Linux machine on x86-64 with Blood 0.0.20, Clang, LLD, LLVM and Python 3.
 
 ```sh
 tools/build-mac.sh out/mac   # on Linux
