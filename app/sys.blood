@@ -1,0 +1,158 @@
+/// Everything clottr calls in macOS, declared once.
+namespace clottr
+
+/// Any Objective-C object, class or Core Foundation reference. Zero is nil.
+@derive(Copy) @repr(transparent)
+pub struct Obj { priv raw: u64 }
+@repr(C) @derive(Copy)
+pub struct Rect { x: f64, y: f64, w: f64, h: f64 }
+@repr(C) @derive(Copy)
+pub struct HotKeyId { signature: u32, id: u32 }
+@repr(C) @derive(Copy)
+pub struct EventType { class: u32, kind: u32 }
+
+pub shareable extern service Mac {
+    // memory, time, threads
+    fn calloc(count: u64, size: u64) -> u64 = "calloc"
+    fn free(at: u64) = "free"
+    fn drop_semaphore(s: Obj) = "dispatch_release"
+    fn semaphore(start: i64) -> Obj = "dispatch_semaphore_create"
+    fn signal(s: Obj) -> i64 = "dispatch_semaphore_signal"
+    fn wait(s: Obj, until: u64) -> i64 = "dispatch_semaphore_wait"
+    fn after(start: u64, ns: i64) -> u64 = "dispatch_time"
+    fn retain(o: Obj) -> Obj = "CFRetain"
+    fn release(o: Obj) = "CFRelease"
+    fn pool_push() -> u64 = "objc_autoreleasePoolPush"
+    fn pool_pop(pool: u64) = "objc_autoreleasePoolPop"
+
+    // shortcuts
+    fn app_target() -> Obj = "GetApplicationEventTarget"
+    fn add_handler(target: Obj, call: std.ffi.CFn<fn(Obj, Obj, u64) -> i32>, count: u64, @ptr kinds: [EventType], data: u64, mut out: u64) -> i32 = "InstallEventHandler"
+    fn add_hotkey(code: u32, mods: u32, move id: HotKeyId, target: Obj, options: u32, mut out: u64) -> i32 = "RegisterEventHotKey"
+    fn drop_hotkey(key: Obj) -> i32 = "UnregisterEventHotKey"
+    fn event_param(e: Obj, name: u32, kind: u32, actual: u64, size: u64, got: u64, mut out: HotKeyId) -> i32 = "GetEventParameter"
+    fn set_event_param(e: Obj, name: u32, kind: u32, size: u64, value: HotKeyId) -> i32 = "SetEventParameter"
+    fn new_event(alloc: u64, class: u32, kind: u32, time: f64, flags: u32, mut out: u64) -> i32 = "CreateEvent"
+    fn send_event(e: Obj, target: Obj) -> i32 = "SendEventToEventTarget"
+    @c_symbol("clottr_on_hotkey") fn on_hotkey() -> std.ffi.CFn<fn(Obj, Obj, u64) -> i32>
+
+    // capture
+    fn may_capture() -> bool = "CGPreflightScreenCaptureAccess"
+    fn main_display() -> u32 = "CGMainDisplayID"
+    @c_symbol("kCGColorSpaceSRGB") fn srgb_name() -> std.ffi.Ptr<Obj>
+    @objc_class("SCShareableContent") fn content_class() -> Obj
+    @objc_class("SCContentFilter") fn filter_class() -> Obj
+    @objc_class("SCStreamConfiguration") fn config_class() -> Obj
+    @objc_class("SCScreenshotManager") fn shot_class() -> Obj
+    @objc_block("once") fn pair_block(f: (Option<Obj>, Option<Obj>) -> ()) -> objc.OnceBlock<fn(Option<Obj>, Option<Obj>) -> ()>
+    @objc("getShareableContentExcludingDesktopWindows:onScreenWindowsOnly:completionHandler:") fn content(cls: Obj, no_desktop: bool, on_screen: bool, done: objc.OnceBlock<fn(Option<Obj>, Option<Obj>) -> ()>)
+    @objc("displays") fn displays(content: Obj) -> Obj
+    @objc("applications") fn applications(content: Obj) -> Obj
+    @objc("processID") fn process_id(app: Obj) -> i32
+    @objc("displayID") fn display_id(display: Obj) -> u32
+    @objc("frame") fn frame(o: Obj) -> Rect
+    @objc("initWithDisplay:excludingApplications:exceptingWindows:") fn init_filter(f: Obj, display: Obj, apps: Obj, windows: Obj) -> Obj
+    @objc("pointPixelScale") fn pixel_scale(f: Obj) -> f32
+    @objc("setWidth:") fn set_width(c: Obj, w: u64)
+    @objc("setHeight:") fn set_height(c: Obj, h: u64)
+    @objc("setShowsCursor:") fn set_shows_cursor(c: Obj, on: bool)
+    @objc("setPixelFormat:") fn set_pixel_format(c: Obj, format: u32)
+    @objc("setColorSpaceName:") fn set_color_space_name(c: Obj, name: Obj)
+    @objc("setCaptureResolution:") fn set_resolution(c: Obj, kind: i64)
+    @objc("captureSampleBufferWithFilter:configuration:completionHandler:") fn shoot(cls: Obj, filter: Obj, config: Obj, done: objc.OnceBlock<fn(Option<Obj>, Option<Obj>) -> ()>)
+    fn image_of(sample: Obj) -> Option<Obj> = "CMSampleBufferGetImageBuffer"
+    fn surface_of(image: Obj) -> Option<Obj> = "CVPixelBufferGetIOSurface"
+    fn lock(surface: Obj, options: u32, seed: u64) -> i32 = "IOSurfaceLock"
+    fn unlock(surface: Obj, options: u32, seed: u64) -> i32 = "IOSurfaceUnlock"
+    fn base(surface: Obj) -> u64 = "IOSurfaceGetBaseAddress"
+    fn row_bytes(surface: Obj) -> u64 = "IOSurfaceGetBytesPerRow"
+    fn surface_width(surface: Obj) -> u64 = "IOSurfaceGetWidth"
+    fn surface_height(surface: Obj) -> u64 = "IOSurfaceGetHeight"
+
+    fn ask_capture() -> bool = "CGRequestScreenCaptureAccess"
+    fn cg_image(image: Obj, options: u64, mut out: u64) -> i32 = "VTCreateCGImageFromCVPixelBuffer"
+    fn file_writer(url: Obj, kind: Obj, count: u64, options: u64) -> Option<Obj> = "CGImageDestinationCreateWithURL"
+    fn add_image(writer: Obj, image: Obj, options: u64) = "CGImageDestinationAddImage"
+    fn finish(writer: Obj) -> bool = "CGImageDestinationFinalize"
+
+    fn data_writer(data: Obj, kind: Obj, count: u64, options: u64) -> Option<Obj> = "CGImageDestinationCreateWithData"
+
+    // clipboard
+    @objc_class("NSPasteboard") fn board_class() -> Obj
+    @objc_class("NSMutableData") fn data_class() -> Obj
+    @objc("pasteboardWithUniqueName") fn private_board(cls: Obj) -> Obj
+    @objc("clearContents") fn clear_board(b: Obj) -> i64
+    @objc("setData:forType:") fn set_data(b: Obj, data: Obj, kind: Obj) -> bool
+    @objc("dataForType:") fn data_for(b: Obj, kind: Obj) -> Option<Obj>
+    @objc("releaseGlobally") fn end_board(b: Obj)
+    @objc("dataWithBytes:length:") fn data_with(cls: Obj, bytes: u64, size: u64) -> Obj
+    @objc("length") fn length(data: Obj) -> u64
+
+    // objects
+    @objc_class("NSString") fn string_class() -> Obj
+    @objc_class("NSURL") fn url_class() -> Obj
+    @objc_class("NSDate") fn date_class() -> Obj
+    @objc("stringWithUTF8String:") fn string(cls: Obj, text: std.ffi.CStr) -> Obj
+    @objc("fileURLWithPath:") fn file_url(cls: Obj, path: Obj) -> Obj
+    @objc("dateWithTimeIntervalSinceNow:") fn soon(cls: Obj, seconds: f64) -> Obj
+    fn pid() -> i32 = "getpid"
+    @objc_class("NSMutableArray") fn array_class() -> Obj
+    @objc_class("NSApplication") fn app_class() -> Obj
+    @objc_class("NSPanel") fn panel_class() -> Obj
+    @objc_class("NSColor") fn color_class() -> Obj
+    @objc_class("CALayer") fn layer_class() -> Obj
+    @objc_class("CATransaction") fn transaction_class() -> Obj
+    @objc("alloc") fn alloc(cls: Obj) -> Obj
+    @objc("new") fn new(cls: Obj) -> Obj
+    @objc("count") fn count(list: Obj) -> u64
+    @objc("objectAtIndex:") fn at(list: Obj, i: u64) -> Obj
+    @objc("addObject:") fn add(list: Obj, o: Obj)
+    @objc("UTF8String") fn utf8(s: Obj) -> std.ffi.Ptr<u8>
+    @objc("localizedDescription") fn describe(e: Obj) -> Obj
+
+    // windows and layers
+    @objc("sharedApplication") fn app(cls: Obj) -> Obj
+    @objc("setActivationPolicy:") fn set_policy(app: Obj, policy: i64) -> bool
+    @objc("initWithContentRect:styleMask:backing:defer:") fn init_window(w: Obj, move frame: Rect, style: u64, backing: u64, later: bool) -> Obj
+    @objc("setLevel:") fn set_level(w: Obj, level: i64)
+    @objc("setOpaque:") fn set_opaque(o: Obj, on: bool)
+    @objc("setHasShadow:") fn set_has_shadow(w: Obj, on: bool)
+    @objc("setBackgroundColor:") fn set_window_color(w: Obj, color: Obj)
+    @objc("setCollectionBehavior:") fn set_behavior(w: Obj, flags: u64)
+    @objc("setAnimationBehavior:") fn set_animation(w: Obj, kind: i64)
+    @objc("clearColor") fn clear(cls: Obj) -> Obj
+    @objc("contentView") fn content_view(w: Obj) -> Obj
+    @objc("setWantsLayer:") fn set_wants_layer(v: Obj, on: bool)
+    @objc("layer") fn layer(o: Obj) -> Obj
+    @objc("addSublayer:") fn add_layer(l: Obj, child: Obj)
+    @objc("setFrame:") fn set_frame(l: Obj, move frame: Rect)
+    @objc("setContents:") fn set_contents(l: Obj, contents: Obj)
+    @objc("begin") fn begin(cls: Obj)
+    @objc("commit") fn commit(cls: Obj)
+    @objc("flush") fn flush(cls: Obj)
+    @objc("setDisableActions:") fn no_animations(cls: Obj, on: bool)
+    @objc("setBackgroundColor:") fn set_layer_color(l: Obj, color: Obj)
+    @objc("setBorderColor:") fn set_border_color(l: Obj, color: Obj)
+    @objc("setBorderWidth:") fn set_border_width(l: Obj, w: f64)
+    fn rgba(r: f64, g: f64, b: f64, a: f64) -> Obj = "CGColorCreateSRGB"
+    @objc("setIgnoresMouseEvents:") fn ignore_mouse(w: Obj, on: bool)
+    @objc("orderFrontRegardless") fn show(w: Obj)
+    @objc("orderOut:") fn hide(w: Obj, sender: u64)
+    @objc("finishLaunching") fn finish_launching(app: Obj)
+    @objc("nextEventMatchingMask:untilDate:inMode:dequeue:") fn next_event(app: Obj, mask: u64, until: Obj, mode: Obj, take: bool) -> Option<Obj>
+    @objc("sendEvent:") fn dispatch(app: Obj, event: Obj)
+    @objc("isVisible") fn is_visible(w: Obj) -> bool
+}
+
+/// Reads up to 400 bytes of an NSString, enough for names and errors.
+pub fn text_of(s: Obj) -> str needs { Mac, std.Unsafe } {
+    let p = Mac.utf8(s)
+    if p.is_null() { return "" }
+    let out = std.bytes.Bytes.new()
+    for i in 0u64..400 {
+        let c = p.read_at(i)
+        if c == 0 { break }
+        out.push_byte(c)
+    }
+    std.text.from_utf8_lossy(out)
+}

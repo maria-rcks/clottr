@@ -1,0 +1,50 @@
+/// Global shortcuts through Carbon. A registered shortcut goes to clottr before the app in front sees
+/// the keys, and needs no permission.
+namespace clottr
+
+pub const CMD: u32 = 0x100
+pub const SHIFT: u32 = 0x200
+pub const KEY_S: u32 = 1
+const SIGNATURE: u32 = 0x636c_7472
+const KEYBOARD: u32 = 0x6b65_7962
+const DIRECT_OBJECT: u32 = 0x2d2d_2d2d
+const HOTKEY_ID: u32 = 0x686b_6964
+
+/// What the handler leaves for the event loop.
+@repr(C) @derive(Copy)
+pub struct Pressed { id: u32, count: u32, at: u64 }
+
+@c_fn("clottr_on_hotkey")
+pub fn on_hotkey(_next: Obj, event: Obj, data: u64) -> i32 {
+    provide { std.Unsafe, Mac } {
+        let id = HotKeyId { signature: 0, id: 0 }
+        let status = Mac.event_param(event, DIRECT_OBJECT, HOTKEY_ID, 0, 8, 0, mut id)
+        if status != 0 || id.signature != SIGNATURE { return -9874 }
+        let box = std.ffi.MutPtr.from_raw<Pressed>(data)
+        box.write(Pressed { id: id.id, count: box.read().count + 1, at: std.perf.now_ns() })
+        0
+    }
+}
+
+/// Sends every shortcut press to the `Pressed` at `data`.
+pub fn listen(data: u64) -> i32 needs { Mac } {
+    let handler: u64 = 0
+    Mac.add_handler(Mac.app_target(), Mac.on_hotkey(), 1, [EventType { class: KEYBOARD, kind: 5 }], data, mut handler)
+}
+
+pub fn register(id: u32, code: u32, mods: u32) -> Result<Obj, i32> needs { Mac } {
+    let key: u64 = 0
+    let status = Mac.add_hotkey(code, mods, HotKeyId { signature: SIGNATURE, id }, Mac.app_target(), 0, mut key)
+    if status == 0 { .Ok(Obj { raw: key }) } else { .Err(status) }
+}
+
+/// Takes the path of a real press from Carbon's event on, without touching the keyboard.
+pub fn pretend(id: u32) -> i32 needs { Mac } {
+    let event: u64 = 0
+    let status = Mac.new_event(0, KEYBOARD, 5, 0.0, 0, mut event)
+    if status != 0 { return status }
+    let e = Obj { raw: event }
+    let set = Mac.set_event_param(e, DIRECT_OBJECT, HOTKEY_ID, 8, HotKeyId { signature: SIGNATURE, id })
+    if set != 0 { return set }
+    Mac.send_event(e, Mac.app_target())
+}

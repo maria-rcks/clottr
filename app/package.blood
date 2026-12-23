@@ -1,0 +1,9 @@
+Package {
+    name: "clottr"
+    entry: "clottr.main"
+    deps: [Dep { name: "objc", source: .Blood, allow_ffi: true }]
+    ffi: Ffi {
+        symbols: ["*"]
+        macos: Link { frameworks: ["AppKit", "Carbon", "CoreGraphics", "ImageIO", "VideoToolbox", "CoreMedia", "CoreVideo", "IOSurface", "QuartzCore", "ScreenCaptureKit"] }
+    }
+}
