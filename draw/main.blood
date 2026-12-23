@@ -142,6 +142,74 @@ priv fn settings() -> str {
     page(w, h + top, out)
 }
 
+/// The editor with one of everything on the picture. The canvas is what the app would paste.
+priv fn editor(p: core.Shape) -> str {
+    let w: i64 = 1000
+    let h: i64 = 640
+    let ink = hex(core.INK)
+    let top: i64 = 28
+    let out = rect(core.Area { x: 0, y: 0, w, h: h + top }, "#1E1E20", 10, "")
+    for (x, c) in [(18i64, "#FF5F57"), (38, "#FEBC2E"), (58, "#28C840")] { out.push("<circle cx='$x' cy='14' r='6' fill='$c'/>") }
+    out.push("<g transform='translate(0 $top)'>")
+    out.push(rect(core.Area { x: 0, y: core.BAR_H, w, h: h - core.BAR_H }, hex(core.CANVAS_GROUND), 0, ""))
+    // Plain signs in place of SF Symbols, in the order of the tools.
+    let signs = [
+        "M11,9 L11,21 L14,18 L17,23 M11,9 L20,17 L14,18", "M11,7 V19 H23 M7,11 H19 V23", "M9,21 L21,9 M13,9 H21 V17", "M9,21 L21,9", "M8,10 H22 V20 H8 Z", "M15,8 a7,7 0 1,0 0.1,0 Z",
+        "M8,18 c3,-10 5,-8 5,-3 s3,5 4,0 s4,-3 5,0", "M10,20 L18,9 L21,12 L13,21 Z M8,23 H22", "M9,10 V8 H21 V10 M15,8 V22 M12,22 H18", "M15,8 a7,7 0 1,0 0.1,0 Z M14,12 L15.5,11 V19",
+        "M15,7 c3,5 5,7 5,10 a5,5 0 0,1 -10,0 c0,-3 2,-5 5,-10 Z", "M8,8 H22 V22 H8 Z M12.7,8 V22 M17.3,8 V22 M8,12.7 H22 M8,17.3 H22", "M9,17 L16,9 L22,15 L15,22 H12 Z", "M15,11 a4,4 0 1,0 0.1,0 Z M15,6 V8 M15,22 V24 M6,15 H8 M22,15 H24",
+    ]
+    for (part, a) in core.bar(w) {
+        match part {
+            .Tool { i } => {
+                if i == 2 { out.push(rect(a, "#3a3a3d", 6, "")) }
+                out.push("<path transform='translate(${a.x} ${a.y})' d='${signs[i]}' fill='none' stroke='$ink' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/>")
+            }
+            .Color { i } => {
+                out.push("<circle cx='${a.x + a.w / 2}' cy='${a.y + a.h / 2}' r='${a.w / 2 - 2}' fill='${hex(core.COLORS[i])}'/>")
+                if i == 0 { out.push("<circle cx='${a.x + a.w / 2}' cy='${a.y + a.h / 2}' r='${a.w / 2 + 1}' fill='none' stroke='$ink' stroke-width='1.5'/>") }
+            }
+            .Size { i } => {
+                if i == 1 { out.push(rect(a, "#3a3a3d", 6, "")) }
+                out.push("<path d='M${a.x + 6},${a.y + a.h / 2} h12' stroke='$ink' stroke-width='${core.SIZES[i] * 3 / 4 + 1}' stroke-linecap='round'/>")
+            }
+            _ => {
+                let d = match part { .Undo => "M10,12 H18 a4,4 0 0,1 0,8 H13 M13,8 L9,12 L13,16", .Redo => "M20,12 H12 a4,4 0 0,0 0,8 H17 M17,8 L21,12 L17,16", .Backdrop => "M7,8 H23 V22 H7 Z M11,12 H19 V18 H11 Z", _ => "M10,14 L15,19 L20,14 M15,19 V8 M9,22 H21" }
+                out.push("<path transform='translate(${a.x} ${a.y})' d='$d' fill='none' stroke='$ink' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/>")
+            }
+        }
+    }
+    let g = core.fit(p.area(), w, h - core.BAR_H, 40, 0.5)
+    let (x, y) = g.place(core.Pt { x: 0.0, y: 0.0 })
+    out.push("<image href='edited.png' x='${x.to_i64()}' y='${core.BAR_H + y.to_i64()}' width='${(p.w.to_f64() * g.zoom).to_i64()}' height='${(p.h.to_f64() * g.zoom).to_i64()}'/></g>")
+    page(w, h + top, out)
+}
+
+/// The made-up screen with every kind of mark, painted by `core` alone.
+priv fn marked(px: [u32], s: core.Shape) -> core.Framed {
+    let a = core.Area { x: 700, y: 440, w: 1400, h: 900 }
+    let own: Vec<u32> = Vec.with_capacity((a.w * a.h).to_u64())
+    for y in 0u64..900 { for p in px[(y + 440) * s.row + 700..(y + 440) * s.row + 2100] { own.push(p) } }
+    let e = core.Edit.open(move own, core.Shape { w: 1400, h: 900, row: 1400 })
+    let add = [
+        (core.Kind.Blur, 60.0f32, 60.0f32, 560.0f32, 130.0f32, core.ACCENT, 6.0f32), (core.Kind.Pixelate, 60.0, 560.0, 480.0, 640.0, core.ACCENT, 6.0), (core.Kind.Erase, 900.0, 60.0, 1340.0, 130.0, core.ACCENT, 6.0),
+        (core.Kind.Arrow, 1160.0, 640.0, 830.0, 440.0, core.ACCENT, 10.0), (core.Kind.Box, 180.0, 140.0, 820.0, 540.0, 0xFFD60A, 8.0), (core.Kind.Circle, 900.0, 200.0, 1300.0, 420.0, 0x30D158, 8.0),
+        (core.Kind.Line, 60.0, 720.0, 640.0, 720.0, 0x0A84FF, 8.0), (core.Kind.Step, 180.0, 140.0, 180.0, 140.0, core.ACCENT, 26.0),
+    ]
+    for (kind, ax, ay, bx, by, color, size) in add {
+        let m = core.Mark.new(kind, core.Pt { x: ax, y: ay }, color, size)
+        m.b = core.Pt { x: bx, y: by }
+        if kind is .Arrow { m.bend = core.Pt { x: 30.0, y: -50.0 } }
+        e.now.marks.push(move m)
+    }
+    for (kind, x0, color, size) in [(core.Kind.Pen, 760.0f32, 0xFFFFFFu32, 6.0f32), (core.Kind.Marker, 760.0, 0xFFD60A, 30.0)] {
+        let y0: f32 = if kind is .Pen { 760.0 } else { 850.0 }
+        let m = core.Mark.new(kind, core.Pt { x: x0, y: y0 }, color, size)
+        for i in 1u64..40 { m.path.push(core.Pt { x: x0 + i.to_f32() * 13.0, y: if kind is .Pen { y0 + (if i / 5 % 2 == 0 { (i % 5).to_f32() } else { 5.0 - (i % 5).to_f32() }) * 9.0 } else { y0 } }) }
+        e.now.marks.push(move m)
+    }
+    e.finished()
+}
+
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
     let args = std.os.args()
     let dir = if args.len() > 0 { args[0].clone() } else { "." }
@@ -160,6 +228,11 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { std
         times.sort()
         std.sys.Stdio.eprintln("whole screen as PNG: ${size / 1000} kB, middle ${times[7] / 1000} us, best ${times[0] / 1000} us, on ${std.tasks.Tasks.width()} threads")
     }
+    let from = std.perf.now_ns()
+    let f = marked(px, s)
+    std.sys.Stdio.eprintln("1400x900 with ten marks painted in ${(std.perf.now_ns() - from) / 1000} us on one core")
+    std.sys.Fs.write("$dir/edited.png", core.png(f.px, f.shape, f.shape.area(), false, 2))?
+    std.sys.write_text("$dir/editor.svg", editor(f.shape))?
     std.sys.write_text("$dir/area.svg", overlay())?
     std.sys.write_text("$dir/preview.svg", preview(false))?
     std.sys.write_text("$dir/preview-hover.svg", preview(true))?

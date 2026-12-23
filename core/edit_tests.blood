@@ -114,3 +114,48 @@ test "a backdrop adds its space on all sides and rounds the corners" {
     assert at(f, 100, 80) == 0xffffff && at(f, 100, 40) == 0xffffff
     assert at(f, 40, 40) != 0xffffff && at(f, 0, 0) == 0x101010
 }
+
+test "skipping blocks changes no pixel" {
+    // The slow way: every pixel asked for by itself, which leaves nothing to skip.
+    let e = plain(160, 130, 0xff60_6060)
+    for (kind, ax, ay, bx, by, size) in [
+        (Kind.Circle, 5.0f32, 50.0f32, 155.0f32, 62.0f32, 3.0f32), (.Circle, 60.0, 4.0, 70.0, 126.0, 3.0), (.Circle, 20.0, 20.0, 140.0, 110.0, 6.0), (.Box, 10.0, 10.0, 150.0, 120.0, 5.0),
+        (.Arrow, 150.0, 120.0, 12.0, 9.0, 7.0), (.Line, 3.0, 64.0, 157.0, 66.0, 1.0), (.Step, 80.0, 65.0, 80.0, 65.0, 40.0), (.Marker, 20.0, 30.0, 20.0, 30.0, 30.0), (.Spotlight, 30.0, 30.0, 130.0, 100.0, 4.0),
+    ] {
+        for filled in [false, true] {
+            let m = drawn(kind, pt(ax, ay), pt(bx, by), size)
+            m.filled = filled
+            if kind is .Marker { m.path.push(pt(140.0, 90.0)) }
+            let marks: Vec<Mark> = [m]
+            let fast = painted(e.px, e.shape, marks, e.shape.area())
+            for y in 0i64..130 { for x in 0i64..160 {
+                assert painted(e.px, e.shape, marks, Area { x, y, w: 1, h: 1 })[0] == fast[(y * 160 + x).to_u64()]
+            } }
+        }
+    }
+}
+
+test "see-through corners stay see-through, and marks on them don't" {
+    let e = plain(60, 60, 0xff20_3040)
+    for y in 0u64..20 { for x in 0u64..20 { e.px[y * 60 + x] = 0 } }
+    let e = Edit.open(e.px.clone(), e.shape)
+    assert e.clear && e.needs_alpha()
+    e.now.marks.push(drawn(.Line, pt(0.0, 10.0), pt(60.0, 10.0), 6.0))
+    e.now.marks.push(drawn(.Spotlight, pt(30.0, 30.0), pt(50.0, 50.0), 4.0))
+    let f = e.finished()
+    assert f.px[2 * 60 + 2] == 0 && f.px[10 * 60 + 5] == 0xffe5_1732
+    e.now.backdrop = .Some(Backdrop { pad: 10, radius: 0.0, from: 0xffffff, to: 0xffffff })
+    assert !e.needs_alpha()
+    for p in e.finished().px { assert p >> 24 == 255 }
+}
+
+test "a marker can be seen on white and on black" {
+    for ground in [0xffff_ffffu32, 0xff00_0000] {
+        let e = plain(60, 40, ground)
+        let m = drawn(.Marker, pt(10.0, 20.0), pt(10.0, 20.0), 16.0)
+        m.color = 0xFFD60A
+        m.path.push(pt(50.0, 20.0))
+        e.now.marks.push(move m)
+        assert apart(e.finished().px[20 * 60 + 30], ground) > 150
+    }
+}

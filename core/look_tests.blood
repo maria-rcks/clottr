@@ -28,3 +28,28 @@ test "the lens has the pixel under the pointer in its middle" {
     assert (x + w / 2.0) * 1000.0 > 100.4 && (x + w / 2.0) * 1000.0 < 100.6
     assert (y + h / 2.0) * 500.0 > 50.4 && (y + h / 2.0) * 500.0 < 50.6
 }
+
+test "nothing in the editor's bar touches, even in the narrowest window" {
+    for w in [editor_least(), 1000i64, 1600] {
+        let parts = bar(w)
+        for i in 0..parts.len() {
+            assert parts[i].1.x >= 0 && parts[i].1.right() <= w
+            for j in 0..i { assert parts[i].1.within(parts[j].1).is_empty() }
+        }
+    }
+    assert tools().len() == 14
+    let keys = tools()
+    for i in 0..keys.len() { for j in 0..i { assert keys[i].key != keys[j].key } }
+}
+
+test "zooming keeps the pixel under the pointer, and fitting shows everything" {
+    let g = fit(Area { x: 10, y: 20, w: 2000, h: 1000 }, 800, 600, 40, 0.5)
+    let (x, y) = g.place(Pt { x: 10.0, y: 20.0 })
+    let (r, b) = g.place(Pt { x: 2010.0, y: 1020.0 })
+    assert x > 39.9 && r < 760.1 && y > 0.0 && b < 600.0 && (x + r) / 2.0 > 399.9 && (x + r) / 2.0 < 400.1
+    let before = g.pixel(300.0, 200.0)
+    let after = g.zoomed(3.0, 300.0, 200.0).pixel(300.0, 200.0)
+    assert after.x - before.x < 0.01 && before.x - after.x < 0.01 && after.y - before.y < 0.01 && before.y - after.y < 0.01
+    let small = fit(Area { x: 0, y: 0, w: 40, h: 40 }, 800, 600, 40, 0.5)
+    assert small.zoom == 0.5
+}

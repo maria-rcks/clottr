@@ -152,6 +152,18 @@ pub fn Mark.distance(m: Mark, course: [Pt], p: Pt) -> f32 {
     }
 }
 
+/// A distance that is never larger than the true one, so that nothing gets skipped by mistake. Only an
+/// ellipse needs it: what `distance` says about flat ones is an estimate.
+pub fn Mark.at_least(m: Mark, course: [Pt], p: Pt) -> f32 {
+    if !(m.kind is .Circle) { return m.distance(course, p) }
+    let rx = more(0.5, (more(m.a.x, m.b.x) - less(m.a.x, m.b.x)) / 2.0)
+    let ry = more(0.5, (more(m.a.y, m.b.y) - less(m.a.y, m.b.y)) / 2.0)
+    let k = length((p.x - (m.a.x + m.b.x) / 2.0) / rx, (p.y - (m.a.y + m.b.y) / 2.0) / ry)
+    let inside = (k - 1.0) * less(rx, ry)
+    if m.filled { return if k < 1.0 { inside } else { more(0.0, to_box(p, m.a, m.b, 0.0)) } }
+    (if k < 1.0 { -inside } else { more(0.0, to_box(p, m.a, m.b, 0.0)) }) - m.size / 2.0
+}
+
 /// The pixels a mark can touch.
 pub fn Mark.reach(m: Mark) -> Area {
     let x0 = less(m.a.x, m.b.x)

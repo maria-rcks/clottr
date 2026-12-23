@@ -11,13 +11,17 @@ pub struct State { pub marks: Vec<Mark>, pub crop: Area, pub backdrop: Option<Ba
 
 pub struct Edit {
     pub px: Vec<u32>, pub shape: Shape
+    /// Whether parts of the original are see-through, as the corners of a window are.
+    pub clear: bool
     pub now: State, pub past: Vec<State>, pub future: Vec<State>
     /// The chosen mark, if any.
     pub chosen: Option<u64>
 }
 
 pub fn Edit.open(move px: Vec<u32>, shape: Shape) -> Edit {
-    Edit { px: move px, shape, now: State { marks: [], crop: shape.area(), backdrop: .None, half: false }, past: [], future: [], chosen: .None }
+    let clear = false
+    for p in px { if p >> 24 != 255 { clear = true; break } }
+    Edit { px: move px, shape, clear, now: State { marks: [], crop: shape.area(), backdrop: .None, half: false }, past: [], future: [], chosen: .None }
 }
 
 /// Call before a change, so that undo leads back to here.
@@ -68,6 +72,7 @@ priv fn halved(f: Framed) -> Framed {
         let r: u32 = 0
         let g: u32 = 0
         let b: u32 = 0
+        let o: u32 = 0
         for k in 0u64..4 {
             let sx = std.num.min<u64>(f.shape.w - 1, 2 * x + k % 2)
             let sy = std.num.min<u64>(f.shape.h - 1, 2 * y + k / 2)
@@ -75,8 +80,9 @@ priv fn halved(f: Framed) -> Framed {
             r += (p >> 16) & 255
             g += (p >> 8) & 255
             b += p & 255
+            o += p >> 24
         }
-        out.push(0xff00_0000 | ((r + 2) / 4) << 16 | ((g + 2) / 4) << 8 | (b + 2) / 4)
+        out.push(((o + 2) / 4) << 24 | ((r + 2) / 4) << 16 | ((g + 2) / 4) << 8 | (b + 2) / 4)
     } }
     Framed { px: move out, shape: Shape { w, h, row: w } }
 }
@@ -102,9 +108,9 @@ pub fn on_ground(f: Framed, b: Backdrop) -> Framed {
         let s = if pad == 0 { shape[y * f.shape.w + x] } else { shade.px[y * w + x] }
         let dark = mix(ground, 0, (s >> 24) + (s >> 31))
         if x >= pad && y >= pad && x < pad + f.shape.w && y < pad + f.shape.h {
-            let at = (y - pad) * f.shape.w + x - pad
-            let c = shape[at] >> 24
-            out.push(mix(if c == 255 { ground } else { dark }, f.px[(y - pad) * f.shape.row + x - pad], c + (c >> 7)))
+            let c = shape[(y - pad) * f.shape.w + x - pad] >> 24
+            // Cut to the round corner first, then laid on the ground.
+            out.push(over(dark, blend(0, f.px[(y - pad) * f.shape.row + x - pad], c + (c >> 7))))
         } else { out.push(dark) }
     } }
     Framed { px: move out, shape: Shape { w, h, row: w } }
@@ -119,3 +125,6 @@ pub fn Edit.finished(e: Edit) -> Framed {
     if e.now.half { out = halved(out) }
     out
 }
+
+/// Whether the finished picture needs to say how see-through it is.
+pub fn Edit.needs_alpha(e: Edit) -> bool { e.clear && e.now.backdrop is .None }
