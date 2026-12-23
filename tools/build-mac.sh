@@ -16,6 +16,13 @@ compile() {
   # Blood 0.0.19 lets clang merge the slots that hold selectors into one block. Apple's linker sorts them,
   # and messages then go out under the wrong name. Fixed in Blood after 0.0.19 (#1460).
   f="$(sed -n 's/^cflags: //p' "$w/$2-ir/MANIFEST.txt") -mno-global-merge"
+  # A Blood program that breaks a rule ends with `_exit(101)`. That call goes to app/rescue.blood first, which
+  # writes an unsaved picture to disk.
+  grep -lF '@_exit(i32 101)' "$w/$2-ir"/*.ll > "$w/$2-ends" || { echo "FAIL  no end found that could save a picture"; exit 1; }
+  while read -r l; do
+    sed -i 's/@_exit(i32 101)/@clottr_end(i32 101)/' "$l"
+    grep -qE '^(define|declare).*@clottr_end\(' "$l" || echo 'declare void @clottr_end(i32)' >> "$l"
+  done < "$w/$2-ends"
   # Unwind tables that hold at every call, as Apple's compiler makes them, instead of at every single
   # instruction. Exceptions start at calls. That saves 50 KB.
   sed -i -E '/^attributes #/ s/ uwtable / uwtable(sync) /' "$w/$2-ir"/*.ll

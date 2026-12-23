@@ -104,18 +104,28 @@ pub fn shoot(r: Ready, mail: u64, index: u64) needs { Mac, std.Unsafe, objc.Bloc
 
 /// The number of a `SHOT` note that carries no picture but what macOS knows about windows.
 pub const CONTENT: u64 = 1 << 40
+/// The same for everything that is needed to capture displays.
+pub const DISPLAYS: u64 = 3 << 40
 
-/// Asks for the windows and returns. That takes longer than anything else about capturing one, so it
+/// Whether nobody can see the screen: it is locked, asleep, or belongs to another user.
+pub fn is_hidden() -> bool needs { Mac } {
+    let .Some(d) = Mac.session() else { return true }
+    defer Mac.release(d)
+    if Mac.get(d, ns("CGSSessionScreenIsLocked")) is .Some(n) { if Mac.number(n) != 0 { return true } }
+    Mac.is_asleep(Mac.main_display()) != 0
+}
+
+/// Asks for the windows, or with `DISPLAYS` for everything, and returns. That takes longer than anything else about capturing one, so it
 /// starts when someone begins to choose, not when they have chosen.
-pub fn ask_ahead(mail: u64) needs { Mac, std.Unsafe, objc.BlockRuntime } {
+pub fn ask_ahead(mail: u64, index: u64) needs { Mac, std.Unsafe, objc.BlockRuntime } {
     let slot = Mac.calloc(1, std.mem.size_of<Shot>())
     let begun = std.perf.now_ns()
     let block = Mac.pair_block() { value, _error =>
         let content: u64 = if value is .Some(o) { Mac.retain(o).raw } else { 0 }
-        std.ffi.MutPtr.from_raw<Shot>(slot).write(Shot { mail, index: CONTENT, sample: content, begun, taken: std.perf.now_ns() })
+        std.ffi.MutPtr.from_raw<Shot>(slot).write(Shot { mail, index, sample: content, begun, taken: std.perf.now_ns() })
         Mac.run_on(Obj { raw: Mac.main_queue().raw() }, slot, Mac.on_shot())
     }
-    Mac.content(Mac.content_class(), true, true, block)
+    Mac.content(Mac.content_class(), index == CONTENT, index == CONTENT, block)
     objc.once_block_release(move block)
 }
 

@@ -1,0 +1,26 @@
+/// Printing, which macOS does nearly alone.
+namespace clottr
+
+/// Prints a picture on one page, a long one on as many as it takes. With `into`, a PDF is written there and
+/// nothing shows.
+pub fn print_png(png: Obj, scale: f64, into: str) -> bool needs { Mac, std.Unsafe } {
+    let (w, h) = png_size(png)
+    if w == 0 || h == 0 { return false }
+    let .Some(image) = Mac.image_from(Mac.alloc(Mac.image_class()), png) else { return false }
+    defer Mac.release(image)
+    let size = Spot2 { x: w.to_f64() / scale, y: h.to_f64() / scale }
+    Mac.set_image_size(image, size)
+    let view = Mac.image_view(Mac.image_view_class(), image)
+    Mac.set_frame(view, Rect { x: 0.0, y: 0.0, w: size.x, h: size.y })
+    let info = Mac.autorelease(Mac.copy_of(Mac.shared_print(Mac.print_info_class())))
+    Mac.set_across(info, 1)
+    Mac.set_down(info, if h > w * 2 { 0 } else { 1 })
+    Mac.set_paper(info, if w > h { 1 } else { 0 })
+    if !into.is_empty() {
+        Mac.set_print_goal(info, ns("NSPrintSaveJob"))
+        Mac.put(Mac.print_words(info), Mac.file_url(Mac.url_class(), ns(into)), ns("NSJobSavingURL"))
+    }
+    let job = Mac.print_job(Mac.print_class(), view, info)
+    if !into.is_empty() { Mac.show_print_panel(job, false); Mac.show_print_progress(job, false) }
+    Mac.run_print(job)
+}

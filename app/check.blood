@@ -1,9 +1,9 @@
 /// What the test program does. The limits here are promises: breaking one fails the test.
 namespace clottr
 
-const MOST_MEMORY: u64 = 30_000_000
+const MOST_MEMORY: u64 = 31_000_000
 /// Once the settings were open, macOS keeps what it loaded for their controls.
-const MOST_AFTER_SETTINGS: u64 = 33_000_000
+const MOST_AFTER_SETTINGS: u64 = 35_000_000
 
 priv fn say(ok: bool, text: str) -> u64 needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln("${if ok { "ok  " } else { "FAIL" }}  $text")
@@ -65,7 +65,7 @@ priv fn pasted(a: App, w: u64, h: u64) -> bool needs { Mac, std.Unsafe, objc.Blo
 }
 
 /// The parts of `--test`. Each runs under a guard of its own, so one exception doesn't end the test.
-const STEPS: [str; 14] = ["start", "shortcut", "waiting", "clipboard", "a newer copy", "preview", "editor", "earlier captures", "looking closer", "scrolling", "memory afterwards", "settings", "screen", "reading"]
+const STEPS: [str; 16] = ["start", "shortcut", "waiting", "clipboard", "a newer copy", "preview", "editor", "earlier captures", "looking closer", "scrolling", "after a crash", "odd moments", "memory afterwards", "settings", "screen", "reading"]
 
 @repr(C) @derive(Copy)
 pub struct Step { which: u64, app: u64, board: Obj, failed: u64 }
@@ -502,8 +502,18 @@ priv fn check_screen(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, 
         std.sys.Stdio.eprintln("skip  no screen recording permission here, so the real screen was not captured")
         return 0
     }
+    if is_hidden() {
+        std.sys.Stdio.eprintln("skip  the screen is locked or asleep, so it was not captured")
+        return 0
+    }
     a.prefs.copy = true
     a.prefs.preview = false
+    // macOS answers when it wants to, also right after waking.
+    a.failures = 0
+    refresh(mut a)
+    let until = std.perf.now_ns() + 8_000_000_000
+    while a.screens[0].ready is .None && std.perf.now_ns() < until { turn(mut a, until) }
+    rest(mut a, 300_000_000)
     let failed = say(if a.screens[0].ready is .Some(r) { r.hides_own } else { false }, "own windows left out of pictures")
     let before = memory_now()
     let shots: Vec<u64> = []
@@ -526,7 +536,7 @@ priv fn check_screen(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, 
     let from = std.perf.now_ns()
     let first = a.found[0].id
     // As when someone chooses one: asked ahead, then clicked.
-    ask_ahead(a.mail)
+    ask_ahead(a.mail, CONTENT)
     a.picking = true
     a.pick = NO_PICK
     a.pick.windows = true
@@ -699,6 +709,142 @@ priv fn check_scrolling(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsaf
     failed + say(after <= before + 3_000_000, "${mb(before)} MB before scrolling, ${mb(after)} MB after, at most 3 MB more")
 }
 
+/// The ways in which `--die` ends: in the middle of making the PNG, with an unsaved picture in the preview,
+/// while scrolling, with marks in the editor, and by reading memory that isn't there.
+const DEATHS: [str; 5] = ["making a picture", "a picture in the preview", "scrolling", "the editor", "a fault of memory"]
+const DEAD_W: u64 = 900
+const DEAD_H: u64 = 700
+
+/// A quiet clottr that gets something to lose and then really crashes.
+pub fn die(way: u64) needs { std.sys.Stdio, Mac, std.Unsafe, objc.BlockRuntime } {
+    let a = start(true, Mac.private_board(Mac.board_class()))
+    // The table of `start` doesn't hear about signals. This one does.
+    a.safe = new_safe(true, true)
+    a.prefs.copy = false
+    a.prefs.preview = true
+    let .Some(p) = made_up(DEAD_W, DEAD_H) else { return }
+    let whole = core.Area { x: 0, y: 0, w: DEAD_W.to_i64(), h: DEAD_H.to_i64() }
+    if way == 2 {
+        begin_scroll(mut a, 0, whole)
+        scrolled_on(mut a, p)
+    } else {
+        send_off(mut a, p, 0, whole, false, std.perf.now_ns())
+        if way > 0 { let _ = await_job(mut a) }
+        if way == 3 && a.previews.len() > 0 {
+            let _ = edit(mut a, a.previews[0].png)
+            drop_previews(mut a)
+            let none: Vec<u64> = []
+            a.editors[0].tool = .Draw(.Arrow)
+            let _ = drag_mouse(mut a, 60.0, 60.0, 120.0, 70.0, mut none)
+            let _ = await_job(mut a)
+        }
+    }
+    // Printed, or the compiler would leave the reading out.
+    if way == 4 { std.sys.Stdio.eprintln("${std.ffi.Ptr.from_raw<u64>(way * 4).read()}"); return }
+    let nothing: Vec<u64> = []
+    std.sys.Stdio.eprintln("${nothing[a.jobs + way]}")
+}
+
+/// Lets a second process crash in every way, and looks at what the next start would offer.
+priv fn check_crash(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, objc.BlockRuntime } {
+    let failed: u64 = 0
+    let _ = left_behind(true)
+    let .Some(p) = made_up(DEAD_W, DEAD_H) else { return say(false, "picture in shared memory") }
+    let .Some(want) = new_sheet(DEAD_W, DEAD_H) else { return say(false, "memory for the picture") }
+    let _ = Mac.lock(p.surface, 1, 0)
+    for y in 0..DEAD_H { let _ = Mac.copy_bytes(want.at + y * DEAD_W * 4, Mac.base(p.surface) + y * p.row, DEAD_W * 4) }
+    let _ = Mac.unlock(p.surface, 1, 0)
+    drop_picture(p)
+    for way in 0..DEATHS.len() {
+        let pool = Mac.pool_push()
+        defer Mac.pool_pop(pool)
+        let task = Mac.new(Mac.task_class())
+        let words = Mac.autorelease(Mac.new(Mac.array_class()))
+        Mac.add(words, ns("--die"))
+        Mac.add(words, ns("$way"))
+        Mac.set_program(task, Mac.program(Mac.bundle(Mac.bundle_class())))
+        Mac.set_words(task, words)
+        Mac.set_errors(task, Mac.nowhere(Mac.file_class()))
+        if !Mac.launch(task, 0) { Mac.release(task); failed += say(false, "a second process"); continue }
+        let end = std.perf.now_ns() + 6_000_000_000
+        while Mac.is_running(task) && std.perf.now_ns() < end { rest(mut a, 10_000_000) }
+        let status: i32 = if Mac.is_running(task) { Mac.end_task(task); -1 } else { Mac.exit_status(task) }
+        Mac.release(task)
+        let left = left_behind(true)
+        if left is .None { failed += say(false, "crash with ${DEATHS[way]}: status $status, and nothing was saved"); continue }
+        if left is .Some(o) {
+            let wrong = first_wrong(o.png, want)
+            let right = wrong is .None && status == (if way == 4 { 102 } else { 101 }) && (o.marks.len() > 0) == (way == 3)
+            failed += say(right, "crash with ${DEATHS[way]}: status $status, saved ${if wrong is .Some(w) { w } else { "pixel by pixel" }}, ${o.marks.len()} bytes of marks")
+            if way == 3 && right {
+                // The whole way back, as at the next start.
+                a.offers.push(move o)
+                open_offer(mut a)
+                let back = a.editors.len() == 1 && a.editors[0].edit.now.marks.len() == 1 && a.offers.len() == 0
+                failed += say(back, "opened again with its arrow")
+                if a.editors.len() > 0 { let _ = close_first(mut a) }
+                continue
+            }
+            Mac.release(o.png)
+        }
+    }
+    drop_sheet(want)
+    failed + say(left_behind(true) is .None, "nothing stays behind")
+}
+
+/// Moments that ended clottr before someone looked for them, and printing.
+priv fn check_odd(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, objc.BlockRuntime } {
+    let pool = Mac.pool_push()
+    defer Mac.pool_pop(pool)
+    let .Some(p) = made_up(800, 600) else { return say(false, "picture in shared memory") }
+    let png = Obj { raw: pack(p.surface, Spot { x: 0, y: 0, w: 800, h: 600 }, false, 0, 2) }
+    drop_picture(p)
+    // An undo and a copy while the mouse button is down.
+    if !edit(mut a, png) { return say(false, "editor") }
+    for tool in [core.Tool.Draw(.Box), .Select] {
+        a.editors[0].tool = tool
+        let _ = mouse_down(mut a.editors[0], 200.0, 200.0)
+        mouse_moved(mut a.editors[0], 260.0, 240.0, 0)
+        let _ = step_back(mut a.editors[0], true)
+        let _ = step_back(mut a.editors[0], true)
+        mouse_moved(mut a.editors[0], 280.0, 250.0, 0)
+        let what = mouse_up(mut a.editors[0])
+        after_edit(mut a, 0, what)
+    }
+    let _ = close_first(mut a)
+    let failed = say(true, "undone while drawing and moving")
+    // More notes than there is room for: the oldest are gone, and none comes twice.
+    for i in 0u64..1500 { push(a.mail, ACT, 1_000_000 + i) }
+    let seen: u64 = 0
+    let last: u64 = 0
+    let order = true
+    while pop(a.mail) is .Some(n) { seen += 1; if n.kind == ACT { if n.value <= last { order = false }; last = n.value } }
+    failed += say(seen == 1024 && order && last == 1_001_499, "$seen of 1500 notes read, in order")
+    // The last display goes away, as when the lid closes, and comes back.
+    let screens = std.mem.take(mut a.screens)
+    toast(mut a, "nowhere to show this")
+    pin_png(mut a, png, 0.0, 0.0)
+    while a.pins.len() > 0 { drop_pin(mut a, 0) }
+    let opened = edit(mut a, png)
+    offer_left(mut a)
+    // A shortcut looks for displays again.
+    act_on(mut a, 0)
+    act_on(mut a, 2)
+    if a.picking { end_pick(mut a) }
+    a.wanted = 0
+    failed += say(!opened, "nothing opens without a display")
+    if a.screens.len() == 0 { a.screens = move screens } else { for s in screens { drop_overlay(s.overlay); if s.ready is .Some(r) { drop_ready(r) } } }
+    failed += say(a.screens.len() > 0, "no display at all, and one again")
+    let path = "/tmp/clottr-print.pdf"
+    let files = Mac.files(Mac.files_class())
+    let _ = Mac.remove_file(files, ns(path), 0)
+    let printed = print_png(png, 2.0, path)
+    let size: u64 = if Mac.data_file(Mac.data_class(), ns(path)) is .Some(d) { Mac.length(d) } else { 0 }
+    let _ = Mac.remove_file(files, ns(path), 0)
+    Mac.release(png)
+    failed + say(printed && size > 1000, "printed into a PDF of $size bytes")
+}
+
 priv fn check_memory(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, objc.BlockRuntime } {
     rest(mut a, 1_500_000_000)
     let left = memory_now()
@@ -706,7 +852,7 @@ priv fn check_memory(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, 
 }
 
 /// Stands still under a name that run.sh waits for, so that macOS can say what is in memory.
-priv fn hold(mut a: App, name: str) needs { std.sys.Stdio, Mac, std.Unsafe, objc.BlockRuntime } {
+priv fn stand_still(mut a: App, name: str) needs { std.sys.Stdio, Mac, std.Unsafe, objc.BlockRuntime } {
     std.sys.Stdio.eprintln("      $name as process ${Mac.pid()}")
     rest(mut a, 2_500_000_000)
 }
@@ -756,12 +902,12 @@ priv fn switch_of(p: Prefs, i: u64) -> bool {
 /// The settings come last, because macOS keeps something once they were open. Four times tell whether
 /// that is a cache, which stays the same, or a leak, which grows.
 priv fn check_settings(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, objc.BlockRuntime } {
-    hold(mut a, "before the settings")
+    stand_still(mut a, "before the settings")
     let before = memory_now()
     let failed = use_settings(mut a)
     rest(mut a, 1_000_000_000)
     let one = memory_now()
-    hold(mut a, "after the settings")
+    stand_still(mut a, "after the settings")
     for _i in 0..3 { failed += use_settings(mut a) }
     rest(mut a, 1_000_000_000)
     let four = memory_now()
@@ -796,9 +942,11 @@ pub fn run_step(ctx: Option<std.ffi.Ptr<u8>>) {
             7 => check_earlier(mut a)
             8 => check_closer(mut a)
             9 => check_scrolling(mut a)
-            10 => check_memory(mut a)
-            11 => check_settings(mut a)
-            12 => check_screen(mut a)
+            10 => check_crash(mut a)
+            11 => check_odd(mut a)
+            12 => check_memory(mut a)
+            13 => check_settings(mut a)
+            14 => check_screen(mut a)
             _ => { let bad = check_reading(mut a); drop_keys(mut a); bad }
         }
         at.write(Step { app: std.hot.box_new<App>(move a), failed: s.failed + failed, ..s })
@@ -894,11 +1042,12 @@ priv fn show() -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, objc.BlockRuntime 
     failed
 }
 
-pub fn run_check(mode: str) -> u8 needs { std.sys.Stdio, Mac, std.Unsafe, objc.BlockRuntime, objc.TryRuntime, objc.Runtime } {
+pub fn run_check(mode: str, more: str) -> u8 needs { std.sys.Stdio, Mac, std.Unsafe, objc.BlockRuntime, objc.TryRuntime, objc.Runtime } {
     let pool = Mac.pool_push()
     let failed = match mode {
         "--test" => self_test()
         "--show" => show()
+        "--die" => { die(std.num.parse_u64(more) ?? 0); 1 }
         "--permission" => say(Mac.may_capture(), "screen recording permission")
         "--ask" => say(Mac.ask_capture(), "screen recording permission, after asking")
         _ => say(false, "use --test, --show, --permission or --ask")

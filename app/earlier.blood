@@ -15,7 +15,8 @@ pub fn earlier_names(folder: str) -> Vec<str> needs { Mac, std.Unsafe } {
     let .Some(list) = Mac.list_folder(Mac.files(Mac.files_class()), ns(folder), 0) else { return out }
     for i in 0..Mac.count(list) {
         let name = text_of(Mac.at(list, i))
-        if name.starts_with("clottr ") && name.ends_with(".png") { out.push(name[0..name.len() - 4].clone()) }
+        // `clottr 2026-12-23 15.04.05 01.png`, and nothing that someone else put there.
+        if name.len() == 33 && name.starts_with("clottr 2") && name.ends_with(".png") && name.is_ascii() { out.push(name[0..29].clone()) }
     }
     out.sort()
     out.reverse()

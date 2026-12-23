@@ -6,6 +6,9 @@ pub struct Preview {
     panel: Obj, view: Obj, place: core.Preview, shade: Obj, buttons: [Obj; 3], small: Obj
     /// The PNG, for saving and dragging.
     png: Obj
+    /// Whose picture it is in the table of app/rescue.blood, and whether it is from before a crash. Then it
+    /// stays until someone decides.
+    owner: u64, offered: bool
     path: str, kept: str, until: u64, hover: bool, pressed: bool, dragged: bool
 }
 
@@ -44,7 +47,7 @@ pub fn open_preview(cls: Obj, png: Obj, small: Obj, free: Rect, scale: f64, quie
     if !quiet { Mac.show(panel) }
     Preview {
         panel, view: Mac.content_view(panel), place, shade, buttons, small, png,
-        path: "", kept: "", until: std.perf.now_ns() + core.PREVIEW_SECONDS * 1_000_000_000, hover: false, pressed: false, dragged: false,
+        owner: 0, offered: false, path: "", kept: "", until: std.perf.now_ns() + core.PREVIEW_SECONDS * 1_000_000_000, hover: false, pressed: false, dragged: false,
     }
 }
 

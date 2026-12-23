@@ -39,7 +39,7 @@ pub struct Editor {
 }
 
 /// What the app has to do after an event.
-pub enum Outcome { Nothing, Changed, Save, SaveAs, Close, DragOut, Colors, Read, Add, Pin }
+pub enum Outcome { Nothing, Changed, Save, SaveAs, Close, DragOut, Colors, Read, Add, Pin, Print }
 
 /// Backdrops to go through, ending with none.
 const GROUNDS: [(u32, u32); 3] = [(0x2C2C30, 0x141416), (0xE51732, 0x5A0A1C), (0x0A84FF, 0x30D158)]
@@ -643,6 +643,7 @@ pub fn mouse_moved(mut e: Editor, x: f64, y: f64, flags: u64) needs { Mac, std.U
     match e.drag {
         .Nothing | .Leaving => return
         .Drawing => {
+            if e.edit.now.marks.len() == 0 { e.drag = .Nothing; return }
             let i = e.edit.now.marks.len() - 1
             let m = e.edit.now.marks[i].clone()
             if m.kind is .Pen | .Marker {
@@ -674,6 +675,7 @@ pub fn mouse_moved(mut e: Editor, x: f64, y: f64, flags: u64) needs { Mac, std.U
         .Moving => if e.edit.chosen is .Some(i) {
             // Counted from where the mark was when the button went down, so that it can leave a line again.
             let n = e.edit.past.len()
+            if n == 0 || i >= e.edit.past[n - 1].marks.len() { return }
             let m = e.edit.past[n - 1].marks[i].shifted(p.x - e.from.x, p.y - e.from.y)
             if snaps && !(m.kind is .Pen | .Marker) {
                 let l = e.edit.lines(.Some(i))
@@ -730,6 +732,7 @@ pub fn mouse_up(mut e: Editor) -> Outcome needs { Mac, std.Unsafe } {
             .Changed
         }
         .Drawing => {
+            if e.edit.now.marks.len() == 0 { return .Nothing }
             let i = e.edit.now.marks.len() - 1
             let m = e.edit.now.marks[i].clone()
             let dx = m.b.x - m.a.x
@@ -771,7 +774,7 @@ priv fn editor_key(mut e: Editor, event: Obj) -> Outcome needs { Mac, std.Unsafe
         }
         if key == "r" { return turn_picture(mut e, 1) }
         if key == "n" { return .Add }
-        if key == "p" { return .Pin }
+        if key == "p" { return if flags & OPTION != 0 { .Print } else { .Pin } }
         if key == "l" { return turn_picture(mut e, 3) }
         if key == "t" && core.READS { return .Read }
         if key == "h" { e.edit.remember(); e.edit.now.half = !e.edit.now.half; return finish_change(mut e) }
@@ -841,6 +844,8 @@ pub fn editor_event(mut e: Editor, kind: u64, event: Obj) -> (Outcome, bool) nee
                 if Mac.key_code(event) == 53 { return (end_text(mut e), true) }
                 return (.Nothing, field_key(event))
             }
+            // Undoing or copying the mark that is being drawn would pull it away from under the mouse.
+            if e.drag != .Nothing { return (.Nothing, true) }
             (editor_key(mut e, event), true)
         }
         22 => {

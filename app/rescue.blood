@@ -1,0 +1,218 @@
+/// The picture someone works with survives a crash. While all is well nothing of it lies on disk: a small
+/// table in memory says where its pixels are. Blood ends a program that broke a rule with `_exit(101)`, and
+/// tools/build-mac.sh sends exactly that call here, so the pixels are written before the end. Faults of
+/// other kinds come as signals. The next start offers the picture and deletes the file.
+namespace clottr
+
+const CAPTURE: u64 = 0
+const SCROLL: u64 = 1
+const EDITOR: u64 = 2
+const OFFER: u64 = 3
+const PLACES: u64 = 4
+
+/// Something to save, or nothing if `since` is zero. The latest wins. Lines of pixels are `row` apart; a
+/// `png` lies there ready-made with `size` bytes.
+@repr(C) @derive(Copy)
+pub struct Entry { since: u64, owner: u64, at: u64, png: u64, size: u64, w: u64, h: u64, row: u64, window: u64, reach: u64, scale: u64, marks: u64, marks_size: u64 }
+const NOTHING: Entry = Entry { since: 0, owner: 0, at: 0, png: 0, size: 0, w: 0, h: 0, row: 0, window: 0, reach: 0, scale: 1, marks: 0, marks_size: 0 }
+
+/// The table. `folder` and `path` are C strings, `state` is 1 while someone writes and 2 afterwards.
+@repr(C) @derive(Copy)
+pub struct Safe { quiet: u64, state: u64, folder: u64, path: u64, file: FileHead, entries: [Entry; 4] }
+
+/// How the file begins. Marks follow, then from the next multiple of 16 on the pixels or the PNG.
+@repr(C) @derive(Copy)
+pub struct FileHead { magic: u64, png: u64, size: u64, w: u64, h: u64, window: u64, reach: u64, scale: u64, marks_size: u64 }
+/// "clottr" and a version. Written last, so a file that was cut short doesn't count.
+const MAGIC: u64 = 0x0001_7274_746f_6c63
+const HEAD_SIZE: u64 = 72
+
+priv fn after_marks(marks_size: u64) -> u64 { (HEAD_SIZE + marks_size + 15) / 16 * 16 }
+priv fn table(safe: u64) -> std.ffi.MutPtr<Safe> needs { std.Unsafe } { std.ffi.MutPtr.from_raw<Safe>(safe) }
+
+priv fn c_copy(text: str) -> u64 needs { Mac, std.Unsafe } {
+    let to = Mac.calloc(text.len() + 1, 1)
+    let p = std.ffi.MutPtr.from_raw<u8>(to)
+    for i in 0..text.len() { p.write_at(i, text.byte(i)) }
+    to
+}
+
+/// clottr's own folder, or one of the test's.
+pub fn own_folder(quiet: bool) -> str needs { Mac, std.Unsafe } {
+    if quiet { return "${drop_folder()}-own" }
+    let all = Mac.folders(14, 1, true)
+    if Mac.count(all) == 0 { "/tmp" } else { "${text_of(Mac.at(all, 0))}/clottr" }
+}
+
+/// Makes the table and says where it is. With `signals`, faults of memory and aborts end here as well.
+pub fn new_safe(quiet: bool, signals: bool) -> u64 needs { Mac, std.Unsafe } {
+    let folder = own_folder(quiet)
+    let safe = Mac.calloc(1, std.mem.size_of<Safe>())
+    let t = table(safe).read()
+    table(safe).write(Safe { quiet: if quiet { 1 } else { 0 }, folder: c_copy(folder), path: c_copy("$folder/unsaved"), ..t })
+    // The function that is called at the end gets nothing handed over, so it finds the table here. Processes
+    // that clottr starts inherit this, and the number tells them that it isn't theirs.
+    let _ = Mac.set_env(c"CLOTTR_SAFE", c_copy("${Mac.pid()} $safe"), 1)
+    if signals { for s in [4i32, 5, 6, 8, 10, 11] { let _ = Mac.on_fault(s, Mac.on_signal()) } }
+    safe
+}
+
+/// Several threads use the table, each its own entry. So an entry is written by itself, never all of them.
+priv fn entry(safe: u64, place: u64) -> std.ffi.MutPtr<Entry> needs { std.Unsafe } {
+    std.ffi.MutPtr.from_raw<Entry>(safe + 32 + HEAD_SIZE + place * std.mem.size_of<Entry>())
+}
+
+/// Remembers something. What was at `place` before is forgotten.
+pub fn hold(safe: u64, place: u64, e: Entry) needs { Mac, std.Unsafe } {
+    if safe == 0 { return }
+    let at = entry(safe, place)
+    let old = at.read()
+    // Never half old and half new: a time of zero means that nothing is there.
+    at.write(NOTHING)
+    if old.marks != 0 && old.marks != e.marks { Mac.free(old.marks) }
+    if e.at == 0 { return }
+    at.write(Entry { since: 0, ..e })
+    at.write(Entry { since: if place == OFFER { 1 } else { std.perf.now_ns() }, ..e })
+}
+
+/// Forgets it, if it is still the one of `owner`.
+pub fn let_go(safe: u64, place: u64, owner: u64) needs { Mac, std.Unsafe } {
+    if safe != 0 && holds(safe, place, owner) { hold(safe, place, NOTHING) }
+}
+pub fn holds(safe: u64, place: u64, owner: u64) -> bool needs { std.Unsafe } { let e = entry(safe, place).read(); e.at != 0 && e.owner == owner }
+
+/// Bytes in memory of their own, for the marks of an entry.
+pub fn own_bytes(b: [u8]) -> u64 needs { Mac, std.Unsafe } {
+    let at = Mac.calloc(b.len() + 1, 1)
+    let to = std.ffi.MutPtr.from_raw<u8>(at)
+    for i in 0..b.len() { to.write_at(i, b[i]) }
+    at
+}
+
+priv fn my_safe() -> u64 needs { Mac, std.Unsafe } {
+    let text = Mac.get_env(c"CLOTTR_SAFE")
+    if text == 0 { return 0 }
+    let p = std.ffi.Ptr.from_raw<u8>(text)
+    let numbers: [u64; 2] = [0u64; 2]
+    let k: u64 = 0
+    for i in 0u64..48 {
+        let c = p.read_at(i)
+        if c == 0 { break }
+        if c == ' ' { k = 1; continue }
+        if c < '0' || c > '9' { return 0 }
+        numbers[k] = numbers[k].wrapping_mul(10).wrapping_add((c - '0').to_u64())
+    }
+    if numbers[0] == Mac.pid().to_u64() { numbers[1] } else { 0 }
+}
+
+/// Writes all of it, however often macOS stops in between.
+priv fn write_all(file: i32, at: u64, size: u64) -> bool needs { Mac } {
+    let done: u64 = 0
+    while done < size {
+        let n = Mac.write_to(file, at + done, size - done)
+        if n <= 0 { return false }
+        done += n.to_u64()
+    }
+    true
+}
+
+/// Saves the latest picture. Nothing here asks for memory or for a lock, because whoever failed may hold
+/// them. Gives back whether this is the test.
+priv fn rescue() -> bool needs { Mac, std.Unsafe } {
+    let safe = my_safe()
+    if safe == 0 { return false }
+    let t = table(safe).read()
+    let quiet = t.quiet == 1
+    if t.state != 0 {
+        // Another thread is at it. Ending now would cut it short.
+        for _i in 0u64..300 { if table(safe).read().state == 2 { break }; let _ = Mac.sleep_us(10_000) }
+        return quiet
+    }
+    t.state = 1
+    let best = NOTHING
+    for i in 0..PLACES { if t.entries[i].since > best.since { best = t.entries[i] } }
+    t.file = FileHead { magic: 0, png: best.png, size: best.size, w: best.w, h: best.h, window: best.window, reach: best.reach, scale: best.scale, marks_size: best.marks_size }
+    table(safe).write(t)
+    if best.since != 0 {
+        let _ = Mac.make_dir(t.folder, 448)
+        let file = Mac.create_file(t.path, 384)
+        if file >= 0 {
+            // The head lies after the first four numbers of the table.
+            let head = safe + 32
+            let ok = write_all(file, head, HEAD_SIZE)
+            if best.marks_size > 0 { ok = ok && write_all(file, best.marks, best.marks_size) }
+            // Up to 15 bytes of filling, whatever they are.
+            ok = ok && write_all(file, head, after_marks(best.marks_size) - HEAD_SIZE - best.marks_size)
+            if best.png == 1 { ok = ok && write_all(file, best.at, best.size) } else {
+                for y in 0..best.h { ok = ok && write_all(file, best.at + y * best.row * 4, best.w * 4) }
+            }
+            if ok {
+                std.ffi.MutPtr.from_raw<u64>(head).write(MAGIC)
+                let _ = Mac.write_at(file, head, 8, 0)
+            }
+            let _ = Mac.close_file(file)
+        }
+    }
+    let t = table(safe).read()
+    t.state = 2
+    table(safe).write(t)
+    quiet
+}
+
+/// Every end of clottr that Blood decides on comes through here.
+@c_fn("clottr_end")
+pub fn end_in_order(code: i32) {
+    provide { std.Unsafe, Mac } { let _ = rescue(); Mac.leave(code) }
+}
+
+@c_fn("clottr_signal")
+pub fn signal_came(signal: i32) {
+    provide { std.Unsafe, Mac } {
+        // The test ends quietly. Anyone else gets macOS's usual report, because the fault happens again.
+        if rescue() { Mac.leave(102) }
+        let _ = Mac.fault_as_usual(signal, 0)
+    }
+}
+
+/// A picture from before a crash, with the marks it had in the editor.
+pub struct Offer { png: Obj, marks: Vec<u8> }
+
+/// Reads what the last crash left, and deletes it. A file that itself makes clottr crash is tried once.
+pub fn left_behind(quiet: bool) -> Option<Offer> needs { Mac, std.Unsafe } {
+    let files = Mac.files(Mac.files_class())
+    let path = ns("${own_folder(quiet)}/unsaved")
+    let trying = ns("${own_folder(quiet)}/unsaved.trying")
+    let _ = Mac.remove_file(files, trying, 0)
+    if !Mac.exists(files, path) || !Mac.move_file(files, path, trying, 0) { return .None }
+    let found = read_left(trying)
+    let _ = Mac.remove_file(files, trying, 0)
+    found
+}
+
+priv fn read_left(path: Obj) -> Option<Offer> needs { Mac, std.Unsafe } {
+    let .Some(d) = Mac.data_file(Mac.data_class(), path) else { return .None }
+    let size = Mac.length(d)
+    if size < HEAD_SIZE { return .None }
+    let at = Mac.bytes(d)
+    let f = std.ffi.Ptr.from_raw<FileHead>(at).read()
+    let from = if f.marks_size < 100_000_000 { after_marks(f.marks_size) } else { size }
+    if f.magic != MAGIC || from >= size || f.scale == 0 || f.scale > 8 || f.reach > 1000 { return .None }
+    let marks: Vec<u8> = []
+    let p = std.ffi.Ptr.from_raw<u8>(at + HEAD_SIZE)
+    for i in 0..f.marks_size { marks.push(p.read_at(i)) }
+    let png: u64 = 0
+    if f.png == 1 {
+        if f.size != size - from { return .None }
+        let copy = Mac.init_capacity(Mac.alloc(Mac.data_class()), f.size)
+        Mac.append_at(copy, at + from, f.size)
+        png = copy.raw
+    } else {
+        if f.w == 0 || f.h == 0 || f.w > 100_000 || f.h > 1_000_000 || f.w * f.h * 4 != size - from { return .None }
+        if f.window == 0 { png = Mac.png_at(at + from, f.w * f.h, f.w, f.h, f.w, Spot { x: 0, y: 0, w: f.w.to_i64(), h: f.h.to_i64() }, false, f.scale) } else {
+            let .Some(s) = framed_sheet(at + from, f.w * f.h, f.w, f.h, f.w, f.reach, .None) else { return .None }
+            png = png_of_sheet(s, true, f.scale)
+            drop_sheet(s)
+        }
+    }
+    if png == 0 { .None } else { .Some(Offer { png: Obj { raw: png }, marks }) }
+}

@@ -11,6 +11,8 @@ pub struct Job {
     mail: u64, board: Obj, claim: i64, done: Obj,
     data: u64, small: u64, small_size: u64,
     released: u64, claimed: u64, packed: u64, ready: u64,
+    /// The table of app/rescue.blood, or zero if nothing would be lost.
+    safe: u64,
 }
 
 priv fn at(job: u64) -> std.ffi.MutPtr<Job> needs { std.Unsafe } { std.ffi.MutPtr.from_raw<Job>(job) }
@@ -27,26 +29,30 @@ priv fn claim_board(job: u64, board: Obj, hand: Obj) -> i64 needs { Mac } {
 }
 
 /// Takes over the picture. `released` is when the mouse button came up.
-pub fn start_job(p: Picture, area: Spot, window: bool, reach: u64, scale: u64, copy: bool, small_size: u64, mail: u64, board: Obj, hand: Obj, released: u64) -> u64 needs { Mac, std.Unsafe } {
+pub fn start_job(p: Picture, area: Spot, window: bool, reach: u64, scale: u64, copy: bool, small_size: u64, mail: u64, board: Obj, hand: Obj, released: u64, safe: u64) -> u64 needs { Mac, std.Unsafe } {
     let job = Mac.calloc(1, std.mem.size_of<Job>())
+    let whole = Entry { owner: job, at: Mac.base(p.surface), w: p.width, h: p.height, row: p.row / 4, window: 1, reach, scale, ..NOTHING }
+    // Of a window all is wanted, of a display only the area.
+    hold(safe, CAPTURE, if window { whole } else { Entry { at: whole.at + (area.y.to_u64() * whole.row + area.x.to_u64()) * 4, w: area.w.to_u64(), h: area.h.to_u64(), window: 0, ..whole } })
     let claim: i64 = if copy { claim_board(job, board, hand) } else { -1 }
     at(job).write(Job {
         sample: p.sample, surface: p.surface, area, sheet: 0, sheet_size: 0, w: 0, h: 0, window: if window { 1 } else { 0 }, reach, scale,
         mail, board, claim, done: Mac.semaphore(0), data: 0, small: 0, small_size,
-        released, claimed: std.perf.now_ns(), packed: 0, ready: 0,
+        released, claimed: std.perf.now_ns(), packed: 0, ready: 0, safe,
     })
     Mac.run_on(Mac.work_queue(33, 0), job, Mac.on_encode())
     job
 }
 
 /// Copies an edited or long picture the same way, and takes the sheet over.
-pub fn start_edited(f: Sheet, alpha: bool, scale: u64, copy: bool, small_size: u64, mail: u64, board: Obj, hand: Obj, released: u64) -> u64 needs { Mac, std.Unsafe } {
+pub fn start_edited(f: Sheet, alpha: bool, scale: u64, copy: bool, small_size: u64, mail: u64, board: Obj, hand: Obj, released: u64, safe: u64) -> u64 needs { Mac, std.Unsafe } {
     let job = Mac.calloc(1, std.mem.size_of<Job>())
+    hold(safe, CAPTURE, Entry { owner: job, at: f.at, w: f.w, h: f.h, row: f.w, window: if alpha { 1 } else { 0 }, scale, ..NOTHING })
     let claim: i64 = if copy { claim_board(job, board, hand) } else { -1 }
     at(job).write(Job {
         sample: Obj { raw: 0 }, surface: Obj { raw: 0 }, area: Spot { x: 0, y: 0, w: f.w.to_i64(), h: f.h.to_i64() }, sheet: f.at, sheet_size: f.size, w: f.w, h: f.h,
         window: if alpha { 1 } else { 0 }, reach: 0, scale, mail, board, claim, done: Mac.semaphore(0), data: 0, small: 0, small_size,
-        released, claimed: std.perf.now_ns(), packed: 0, ready: 0,
+        released, claimed: std.perf.now_ns(), packed: 0, ready: 0, safe,
     })
     Mac.run_on(Mac.work_queue(33, 0), job, Mac.on_encode())
     job
@@ -161,6 +167,13 @@ pub fn shrunk(data: Obj, most: u64) -> Option<Obj> needs { Mac, std.Unsafe } {
     Mac.small_picture(source, 0, how)
 }
 
+/// From here on the PNG is what would be lost, and the pixels may go.
+priv fn hold_png(j: Job, job: u64) needs { Mac, std.Unsafe } {
+    if j.safe == 0 { return }
+    if j.data == 0 { let_go(j.safe, CAPTURE, job); return }
+    if holds(j.safe, CAPTURE, job) { hold(j.safe, CAPTURE, Entry { owner: job, at: Mac.bytes(Obj { raw: j.data }), png: 1, size: Mac.length(Obj { raw: j.data }), scale: j.scale, ..NOTHING }) }
+}
+
 @c_fn("clottr_encode")
 pub fn encode_job(job: u64) {
     provide { std.Unsafe, Mac } {
@@ -169,11 +182,13 @@ pub fn encode_job(job: u64) {
         let j = at(job).read()
         if j.sheet == 0 {
             j.data = pack(j.surface, j.area, j.window == 1, j.reach, j.scale)
+            hold_png(j, job)
             // The whole screen leaves memory here, only the PNG stays.
             Mac.release(j.sample)
         } else {
             let f = Sheet { at: j.sheet, size: j.sheet_size, w: j.w, h: j.h }
             j.data = png_of_sheet(f, j.window == 1, j.scale)
+            hold_png(j, job)
             // Of a long picture the preview shows the beginning. All of it would be a thread.
             if j.small_size > 0 && f.h > f.w * 2 {
                 let top = Obj { raw: png_of_sheet(Sheet { h: f.w * 2, ..f }, false, j.scale) }
@@ -198,7 +213,8 @@ pub fn encoded(job: u64) {
     provide { std.Unsafe, Mac } {
         let j = at(job).read()
         if j.data != 0 && j.claim >= 0 && Mac.changes(j.board) == j.claim {
-            let _ = Mac.set_data(j.board, Obj { raw: j.data }, ns("public.png"))
+            // On the clipboard it outlives clottr.
+            if Mac.set_data(j.board, Obj { raw: j.data }, ns("public.png")) { let_go(j.safe, CAPTURE, job) }
         }
         j.ready = std.perf.now_ns()
         at(job).write(j)
