@@ -142,26 +142,42 @@ priv fn stamp(mut out: [u32], view: Area, l: Letters, x: i64, y: i64, color: u32
 
 const BLOCK: i64 = 16
 
-/// Multiplied where the ground is light, as ink on paper, and screened where it is dark, as light on glass.
 @inline
-priv fn marked(p: u32, color: u32, cover: u32) -> u32 {
-    let light = (((p >> 16) & 255) * 77 + ((p >> 8) & 255) * 151 + (p & 255) * 28) >> 8
-    let ink: u32 = 0
-    let glow: u32 = 0
+priv fn lightness(p: u32) -> u32 { (((p >> 16) & 255) * 77 + ((p >> 8) & 255) * 151 + (p & 255) * 28) >> 8 }
+
+/// Whether the original is mostly light under `a`. Looks at every fourth pixel both ways.
+priv fn is_light(px: [u32], s: Shape, a: Area) -> bool {
+    let sum: u64 = 0
+    let n: u64 = 0
+    let y = a.y
+    while y < a.bottom() {
+        let x = a.x
+        while x < a.right() { sum += lightness(px[y.to_u64() * s.row + x.to_u64()]).to_u64(); n += 1; x += 4 }
+        y += 4
+    }
+    sum > n * 128
+}
+
+/// A marker multiplies on light ground, like ink on paper, and screens on dark ground, like light on
+/// glass. The whole stroke does the same, so that letters keep their distance from what is behind them.
+@inline
+priv fn marked(p: u32, color: u32, cover: u32, light: bool) -> u32 {
+    let out: u32 = 0
     for at in [16u32, 8, 0] {
         let a = (p >> at) & 255
         let b = (color >> at) & 255
-        ink = ink | ((a * b / 255) << at)
-        glow = glow | ((255 - (255 - a) * (255 - b) / 255) << at)
+        // At full strength the ground would get as bright as the letters on it.
+        out = out | ((if light { a * b / 255 } else { 255 - (255 - a) * (255 - b * 9 / 16) / 255 }) << at)
     }
-    mix(p, blend(glow | 0xff00_0000, ink | 0xff00_0000, light + (light >> 7)), cover)
+    mix(p, out, cover)
 }
 
-priv fn draw(mut out: [u32], view: Area, m: Mark) {
+priv fn draw(px: [u32], s: Shape, mut out: [u32], view: Area, m: Mark) {
     if m.kind is .Text { stamp(mut out, view, m.letters, m.a.x.floor().to_i64(), m.a.y.floor().to_i64(), m.color); return }
     let seen = m.reach().within(view)
     if seen.is_empty() { return }
     let course = m.course()
+    let light = m.kind is .Marker && is_light(px, s, m.reach().within(s.area()))
     // A distance can't change faster than one per pixel, so one look at the middle of a block often
     // settles all of it.
     let room: f32 = 13.0
@@ -177,7 +193,7 @@ priv fn draw(mut out: [u32], view: Area, m: Mark) {
                 let c = if middle < -room { 256 } else { cover_at(m.distance(course, Pt { x: u.to_f32() + 0.5, y: v.to_f32() + 0.5 })) }
                 if c == 0 { continue }
                 let at = ((v - view.y) * view.w + u - view.x).to_u64()
-                out[at] = if m.kind is .Marker { marked(out[at], m.color, c) } else { mix(out[at], m.color, c) }
+                out[at] = if m.kind is .Marker { marked(out[at], m.color, c, light) } else { mix(out[at], m.color, c) }
             } }
         }
         by += BLOCK
@@ -256,6 +272,6 @@ pub fn painted(px: [u32], s: Shape, marks: [Mark], view: Area) -> Vec<u32> {
             by += BLOCK
         }
     }
-    for m in marks { if !m.kind.is_effect() && !(m.kind is .Spotlight) { draw(mut out, view, m) } }
+    for m in marks { if !m.kind.is_effect() && !(m.kind is .Spotlight) { draw(px, s, mut out, view, m) } }
     out
 }

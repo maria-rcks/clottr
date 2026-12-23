@@ -149,6 +149,19 @@ test "see-through corners stay see-through, and marks on them don't" {
     for p in e.finished().px { assert p >> 24 == 255 }
 }
 
+test "letters stay readable under a marker, dark on light and light on dark" {
+    for (ground, ink) in [(0xffff_ffffu32, 0xff20_2020u32), (0xff17_171a, 0xffb8_b8bc)] {
+        let e = plain(120, 40, ground)
+        for y in 10u64..30 { for x in 20u64..100 { if x % 8 < 2 { e.px[y * 120 + x] = ink } } }
+        let m = drawn(.Marker, pt(10.0, 20.0), pt(10.0, 20.0), 24.0)
+        m.color = 0xFFD60A
+        m.path.push(pt(110.0, 20.0))
+        e.now.marks.push(move m)
+        let f = e.finished()
+        assert apart(f.px[20 * 120 + 40], f.px[20 * 120 + 44]) > 200
+    }
+}
+
 test "a marker can be seen on white and on black" {
     for ground in [0xffff_ffffu32, 0xff00_0000] {
         let e = plain(60, 40, ground)
