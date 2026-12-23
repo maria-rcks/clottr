@@ -9,7 +9,7 @@ def time(v): return f'{v:.1f} ms' if v < 10 else f'{v:.0f} ms'
 # Title, how a value is written, and the bars: name, value, whether it is clottr's.
 GROUPS = [
     ('Space on disk', size, [('clottr', 591335, True), ('Shottr 1.10', 7204 * 1024, False)]),
-    ('Memory while it waits', lambda v: f'{v:.0f} MB', [('clottr', 33.2, True), ('Shottr 1.10', 78, False)]),
+    ('Memory while it waits', lambda v: f'{v:.0f} MB', [('clottr', 30.7, True), ('Shottr 1.10', 78, False)]),
     ('From letting go of the mouse until you can paste', time, [('whole screen', 3.20, True), ('one window', 66.96, True)]),
 ]
 WIDE, COLUMN, LABEL, BAR = 760, 402, 92, 180
