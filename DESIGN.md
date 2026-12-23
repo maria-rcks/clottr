@@ -37,7 +37,13 @@ Blur and pixelate are made from one average color per square, so two texts with 
 
 Marks snap to the edges and middles of the picture and of other marks, and a thin line shows to what.
 
-The bar has nine places. A long press or a right click brings out the relatives of a tool, and a letter reaches each directly: V C A L R O P H T N B X E S.
+The bar has nine places. A long press or a right click brings out the relatives of a tool, and a letter reaches each directly: V C A L R O P H T N B X E S, F and G for filled shapes, M for blurring only text, D for an enlarged detail. What a detail shows is taken after blurring.
+
+Turning turns the original in memory and moves the marks along, so undo only has to turn it back.
+
+## Reading text
+
+Apple's Vision reads text and QR codes. It keeps its models in memory once they are loaded, which is more than clottr may take. So clottr starts itself a second time with `--read`, gets the text through a pipe, and what Vision took ends with that process. The waiting app never loads Vision.
 
 ## Look
 
@@ -63,7 +69,7 @@ These fail the build or the test. Raising one is a decision, not a fix.
 |---|---|---|
 | App on disk, with everything in it | 600,000 bytes | `build-mac.sh`, `link.sh` |
 | Memory while waiting, hidden overlay included, and again after 60 pictures, preview, settings and editor | 25 MB | `run.sh --test` |
-| The same once the settings were open, for which macOS keeps what it loaded | 28 MB | `run.sh --test` |
+| The same once the settings were open, for which macOS keeps what it loaded | 30 MB | `run.sh --test` |
 | Processor in 10 seconds of waiting, seen from outside | nothing | `run.sh --test` |
 
 There is no timer unless a delayed capture or the preview needs one, and one look back 0.7 seconds after the last work, which hands free memory to macOS. The picture of the screen leaves memory when its PNG is made, the PNG when the preview closes.
