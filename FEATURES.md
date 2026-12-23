@@ -1,41 +1,22 @@
 # Features
 
-What Shottr 1.10 does according to its public pages, and the step in which clottr gets it. Steps are explained in DESIGN.md. "Done" means that it was seen working on a Mac.
+What Shottr 1.10 does according to its public pages, and what of it clottr has. [STATUS.md](STATUS.md) says how far each was tried.
 
-| | Feature | Step |
+| | clottr has | Not there |
 |---|---|---|
-| **App** | Menu bar only, opens at login, one instance | 2 |
-| | Shortcuts for every capture, changeable | 2 |
-| | Settings: folder, file name pattern, PNG, JPEG or automatic, half size for Retina, what happens after a capture, what Esc does | 2 |
-| | Hide the menu bar icon, notes when something was copied or saved | 2 |
-| | Open a file, the clipboard's picture, or an earlier capture with its drawings still editable | 3 |
-| | `clottr://` addresses with `then=copy,save,edit,pin`, for launchers | 6 |
-| **Capture** | Area on a frozen screen: magnifier, 10× zoom, slow pointer, keys to nudge, square, pixel sizes | 2 |
-| | Snapping to edges | 2 |
-| | Whole screen under the pointer, any window, active window, same area again, after 3 s | 2 |
-| | Window with shadow, without, or on a plain background | 2 |
-| | Copy and save by itself, small preview instead of the editor | 2 |
-| | Add a capture to the open picture | 3 |
-| | Scrolling, down and up, by itself or by hand, up to 200,000 px | 5 |
-| **Editor** | Select, crop, reset the crop, resize, rotate, canvas that grows | 3 |
-| | Arrows (straight, curved, thin, double), lines, boxes, circles, freehand, highlighter, text, step numbers | 3 |
-| | Colors, sizes, fill, opacity, hand-drawn style, snapping, duplicate, copy and paste of drawings | 3 |
-| | Blur, pixelate and erase, also for text only | 3 |
-| | Spotlight with nine strengths, enlarged detail, pictures on top with opacity | 3 |
-| | Backdrop with padding, rounded corners, shadow and gradients | 3 |
-| | Undo, redo, merge, zoom to pixels, pan, fit | 3 |
-| | Fit a selection to its content, one side or all | 3 |
-| | Drag out, save, save as, print | 3 |
-| **Look closer** | Text and QR codes to the clipboard, languages, with or without line breaks | 4 |
-| | Distances between edges, inner and outer, guides, stamped onto the picture | 4 |
-| | Color under the pointer, average and text color, HEX to OKLCH, contrast by WCAG and APCA | 4 |
-| | Pin above all windows, scroll to resize, see-through | 4 |
-| **Rest** | Before and after as a moving GIF | 6 |
-| | Upload to an address of your own (S3 or a plain PUT), link on the clipboard, list of uploads | 6 |
+| **App** | menu bar only, opening at login, a shortcut for every capture, settings for folder, file name, PNG or JPEG, half size and what happens after a capture | hiding the menu bar icon, choosing what Escape does, `clottr://` addresses for launchers |
+| **Capture** | area on a frozen screen with magnifier, tenfold zoom, slow pointer, keys to nudge, squares and snapping to edges; any window with or without its shadow; whole screen; same area again; after three seconds | the active window by a shortcut of its own, windows on a plain background |
+| **Long pictures** | scrolling by hand, down and up | scrolling by itself, which needs the accessibility permission |
+| **Open** | a file, the clipboard's picture, an earlier capture with its marks still editable, another capture next to the open one | |
+| **Draw** | straight and curved arrows, lines, boxes, circles, freehand, marker, text, step numbers, filled shapes, any color, three sizes, snapping, duplicates | thin and double arrows, see-through marks, hand-drawn style, copying marks between pictures, pictures on top |
+| **Hide and point out** | blur, pixelate and erase, blur for text only, spotlight, enlarged detail | strengths for the spotlight |
+| **Shape** | crop, turn, half size, three backdrops with round corners and shadow | other sizes, a larger canvas, own backdrops |
+| **Look closer** | text and QR codes with or without line breaks; distances between edges and a ruler to draw; colors as HEX, RGB or OKLCH, of a pixel, an area or text, with contrast by WCAG and APCA; pins that resize and turn see-through | guides |
+| **Hand on** | copying by itself, dragging out, save, save as | printing, before and after as a GIF, uploading to an address of your own |
 
-Left out on purpose: Shottr's own cloud, licences, reminders to buy, telemetry and the start window. clottr calls nobody, so it doesn't look for updates by itself.
+Left out on purpose: Shottr's own cloud, licences, reminders to buy, telemetry and the start window. clottr calls nobody, so it doesn't look for updates either.
 
 ## Different from Shottr
 
-- **Cmd+Shift+S** captures an area out of the box. The other captures have no shortcut until one is set.
+- **⇧⌘S** captures an area out of the box. The other captures have no shortcut until you set one.
 - The picture is on the clipboard when the mouse button comes up. Every finished change in the editor replaces it, and closing asks nothing.

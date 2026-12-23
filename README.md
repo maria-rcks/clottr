@@ -1,8 +1,22 @@
-<img src="logo/clottr-wordmark.svg" alt="clottr" height="64">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="logo/wordmark-dark.svg">
+  <img src="logo/wordmark-light.svg" alt="clottr" height="56">
+</picture>
 
-A small, fast screenshot tool for macOS 15 and later on Apple silicon, written in [Blood](https://blood-lang.org).
+A small, fast screenshot tool for the Mac, written in [Blood](https://blood-lang.org). Press **⇧⌘S**, drag, and paste: the picture is on the clipboard when the mouse button comes up.
 
-Press **⇧⌘S**, drag, and paste. The picture is on the clipboard when the mouse button comes up.
+Early work, in use on one Mac. [STATUS.md](STATUS.md) says what has been seen working and what hasn't.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/numbers-dark.svg">
+  <img src="docs/numbers-light.svg" alt="Size on disk: clottr 541 KB, its limit 600 KB. Memory while waiting: after 60 pictures 11.5 MB, after the editor 28.6 MB, its limit 30.0 MB. Until it can be pasted: whole screen 2.9 ms, edited picture 3.0 ms, one window 67 ms." width="760">
+</picture>
+
+Measured on an Apple M2 with macOS 27.3 and a 2560×1664 display, before scrolling captures came in, which add about 17 KB. Times are the middle of several tries, for the window a single one, counted until the finished PNG is on the clipboard. An app that pastes sooner gets it as soon as it is ready. While waiting, clottr uses no processor time. Its tests fail above the limits.
+
+## Capture
+
+It captures an area, a window, the whole screen, the same area again, or something long while you scroll it. It reads text and QR codes, picks colors, measures distances and pins pictures above all windows.
 
 | While dragging | |
 |---|---|
@@ -17,9 +31,14 @@ Press **⇧⌘S**, drag, and paste. The picture is on the clipboard when the mou
 | C | the color under the pointer, with Shift that of text, with Option the average. Drag to compare two |
 | M | the distance between the edges around the pointer |
 | P | pin the selection above all windows |
+| R | scroll what is in the selection and get one long picture |
 | Space before dragging | choose a window |
 | Return | the whole screen |
 | Escape | never mind |
+
+**Long pictures:** choose Scrolling from the menu or press R, mark the part that scrolls, scroll it by hand, and press Return. Headers and footers that stay in place appear once. Escape throws it away. After a click elsewhere, any shortcut of clottr's ends it.
+
+## Edit
 
 A click on the small preview opens the editor. So does a picture from the menu, the clipboard or Finder. Every finished change is on the clipboard by itself, and closing asks nothing.
 
@@ -42,20 +61,31 @@ A click on the small preview opens the editor. So does a picture from the menu, 
 
 A pinned picture moves when you drag it, scrolling resizes it, scrolling with Option makes it see-through, and a double click closes it.
 
-Earlier captures are kept only if you switch that on. A kept original still shows what you blurred.
+## Private
 
-clottr lives in the menu bar. It asks for one permission, screen recording, and talks to nobody.
+clottr has no account and no tracking, and never uses the network. It asks for one permission, screen recording. Earlier captures are kept only if you switch that on, because a kept original still shows what you blurred.
+
+## Not there yet
+
+Scrolling by itself, a hand-drawn style, pictures on top of a picture, printing, before-and-after GIFs, uploading, and `clottr://` addresses for launchers. [FEATURES.md](FEATURES.md) has the whole list.
 
 ## Build
 
-Compile on Linux with Blood 0.0.19 and Clang, then link on a Mac with Apple's command line tools:
+There is no download yet. You need a Mac with Apple silicon, macOS 15 or later and Apple's command line tools, and a Linux machine on x86-64 with Blood 0.0.19, Clang, LLD, LLVM and Python 3.
 
 ```sh
 tools/build-mac.sh out/mac   # on Linux
-out/mac/link.sh              # on the Mac, makes clottr.app and its test program
-out/mac/run.sh --test        # opens nothing, about 40 seconds
 ```
 
-`blood test core` tests everything that needs no Mac. `draw DIR pictures` and `tools/check-png.py DIR` read 300 PNGs back with zlib.
+Copy `out/mac` to the Mac. There:
 
-What it will do is in [FEATURES.md](FEATURES.md), how it works in [DESIGN.md](DESIGN.md), and what was read to write it in [ORIGINS.md](ORIGINS.md). MIT license.
+```sh
+./link.sh          # makes clottr.app, and clottr-test.app beside it
+./run.sh --test    # opens no window, about 45 seconds
+```
+
+`blood test core` tests everything that needs no Mac. [DESIGN.md](DESIGN.md) says how clottr works.
+
+## License
+
+[MIT](LICENSE). [ORIGINS.md](ORIGINS.md) lists what was read to write clottr.

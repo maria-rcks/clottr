@@ -7,11 +7,10 @@ clottr is a screenshot tool for macOS 15 and later on Apple silicon, written in 
 - `core/` needs no Mac: geometry, snapping, stitching, blur, drawing into a buffer, undo, file names, picture formats. It is tested on Linux.
 - `app/` talks to macOS. `sys.blood` declares every call once, the other files use them.
 - `tools/build-mac.sh` compiles for the Mac on Linux, `tools/link.sh` links and signs there.
-
 - `app/check.blood` is the self test. It is built into a program of its own from the same package with another entry, so users don't carry it. It goes by clottr's name, so both share one permission, but keeps its settings apart.
 - `draw/` draws clottr's windows into files on Linux, from the positions and colors in `core/look.blood` that the app uses too.
 
-There is no Objective-C so far. If something needs it, this page says what and why.
+clottr has no Objective-C of its own. Only `tools/messages.m`, a check that runs before linking, is written in it.
 
 ## Before the shortcut
 
@@ -49,6 +48,20 @@ A pin is a panel above all windows that shows its picture from shared memory. No
 
 Adding a capture makes a new original from the visible part and the added one. The earlier original stays in memory while the editor is open, so that undo can go back to it.
 
+## Long pictures
+
+The marked area is photographed again and again while someone scrolls it by hand, as fast as macOS delivers while it moves and seldom while it rests. The overlay stays as a frame that lets the mouse through, and is left out of the pictures.
+
+`core/scroll.blood` cuts every line into eight pieces and turns each into a number. How far the page moved is the distance at which most numbers meet again. Three things keep that right:
+
+- Pieces that stayed in place, like a header, don't vote, and what a header covers isn't compared.
+- A line that occurs once counts more than one of many equal ones in a table.
+- A picture that doesn't fit changes nothing. The frame then says "Too fast, go back a little".
+
+Only new lines are copied. They go into a large mapping that macOS fills with memory as it is written to, so nothing is ever moved, and scrolling up works like scrolling down. Single-colored lines that were only seen beyond where the page came to rest are taken off at the end: they are the bounce of the last scroll.
+
+Scrolling by hand needs no further permission. Scrolling by itself would need accessibility.
+
 ## Earlier captures
 
 Off by default, because a kept original still shows what was blurred. The settings say so next to the switch. Switched on, the last 10 captures lie in `~/Library/Application Support/clottr/earlier`, each as PNG with its marks in a file beside it, and open from the menu with every mark still editable. Switching it off deletes them at once.
@@ -69,7 +82,7 @@ Pictures are sRGB, so a color read from one is the color a web page would write.
 
 ## Permissions
 
-Only screen recording, asked for once. Accessibility is asked for only when scrolling by itself is used for the first time.
+Only screen recording, asked for once.
 
 macOS ties a permission to the signature. An ad hoc signature normally names one exact build, so every update would lose the permission. `link.sh` therefore gives clottr a requirement that names the app instead. Another program could claim the same name and inherit the permission, so the stronger way is a signing key of our own, kept in a file and used by a tool that needs no keychain. That is for published versions.
 
@@ -92,25 +105,12 @@ There is no timer unless a delayed capture or the preview needs one, and one loo
 
 ## Speed
 
-Measured on an Apple M2 with a 2560×1664 display, against Shottr 1.10, in this order:
+One run of `run.sh --test` on an Apple M2 with macOS 27.3 and a 2560×1664 display. Shottr isn't measured, so there is no comparison yet. `tools/numbers.py` draws the README's bars from these values.
 
-| | clottr | Shottr |
+| | Middle | Worst |
 |---|---|---|
-| Mouse up until the picture can be pasted | | |
-| Shortcut until the selection shows | | |
-| Mouse up until the editor shows | | |
-| Copying the whole screen | | |
-| Memory while waiting | | |
-| Processor while waiting | | |
-| Size of the app | | |
-
-Empty cells are not measured yet.
-
-## Order
-
-1. Feature list, this page, proofs for shortcut, frozen screen and capture.
-2. Area, window and screen, copy and save, menu bar and settings. From here on it is usable.
-3. Editor.
-4. Text recognition, colors, measuring, pinning.
-5. Scrolling.
-6. The rest.
+| Shortcut until the frozen screen is in place | 16.8 ms | 44.9 ms, the first after the start |
+| Whole screen until it can be pasted | 2.9 ms | 7.1 ms |
+| A window by itself until it can be pasted | 66.9 ms | |
+| A change in the editor until it can be pasted | 3.0 ms | 4.4 ms |
+| One step of dragging in the editor | 2.7 ms | 8.0 ms |
