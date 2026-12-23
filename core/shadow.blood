@@ -1,0 +1,72 @@
+/// The shadow under a captured window. Pixels come in premultiplied, as macOS hands them over, and
+/// leave straight, as PNG wants them.
+namespace core
+
+pub struct Framed { pub px: Vec<u32>, pub shape: Shape }
+
+/// One pass of a box blur over `n` values that lie `step` apart.
+priv fn blur_line(from: [u32], mut to: [u32], at: u64, step: u64, n: u64, reach: u64) {
+    let wide = (2 * reach + 1).to_u32()
+    let sum: u32 = 0
+    for i in 0..std.num.min<u64>(reach, n) { sum += from[at + i * step] }
+    for i in 0..n {
+        if i + reach < n { sum += from[at + (i + reach) * step] }
+        to[at + i * step] = sum / wide
+        if i >= reach { sum -= from[at + (i - reach) * step] }
+    }
+}
+
+@inline
+priv fn part(v: u32, a: u32) -> u32 { std.num.min<u32>(255, (v * 255 + a / 2) / a) }
+
+@inline
+priv fn straight(p: u32) -> u32 {
+    let a = p >> 24
+    if a == 255 { return p }
+    if a == 0 { return 0 }
+    (a << 24) | (part((p >> 16) & 255, a) << 16) | (part((p >> 8) & 255, a) << 8) | part(p & 255, a)
+}
+
+/// `px` with straight alpha and, if `reach` is above 0, a soft shadow that ends about `reach` pixels away.
+pub fn framed(px: [u32], s: Shape, reach: u64) -> Framed {
+    if reach == 0 {
+        let out: Vec<u32> = Vec.with_capacity(s.w * s.h)
+        for y in 0..s.h { for p in px[y * s.row..y * s.row + s.w] { out.push(straight(p)) } }
+        return Framed { px: move out, shape: Shape { w: s.w, h: s.h, row: s.w } }
+    }
+    let w = s.w + 2 * reach
+    let h = s.h + 2 * reach
+    let drop = reach / 4
+    // The shadow is soft, so a quarter of the resolution is enough to blur it.
+    let sw = w / 4 + 2
+    let sh = h / 4 + 2
+    let a: Vec<u32> = Vec.filled(sw * sh, 0)
+    let b: Vec<u32> = Vec.filled(sw * sh, 0)
+    for y in 0..sh { for x in 0..sw {
+        let fx = x * 4
+        let fy = y * 4
+        if fx >= reach && fx < reach + s.w && fy >= reach + drop && fy < reach + drop + s.h {
+            a[y * sw + x] = (px[(fy - reach - drop) * s.row + fx - reach] >> 24) << 8
+        }
+    } }
+    let r = std.num.max<u64>(1, reach / 16)
+    for _pass in 0..3 {
+        for y in 0..sh { blur_line(a, mut b, y * sw, 1, sw, r) }
+        for x in 0..sw { blur_line(b, mut a, x, sw, sh, r) }
+    }
+    let out: Vec<u32> = Vec.with_capacity(w * h)
+    for y in 0..h { for x in 0..w {
+        let over: u32 = if x >= reach && x < reach + s.w && y >= reach && y < reach + s.h { px[(y - reach) * s.row + x - reach] } else { 0 }
+        let cover = over >> 24
+        if cover == 255 { out.push(over); continue }
+        let at = (y / 4) * sw + x / 4
+        let fx = (x % 4).to_u32()
+        let fy = (y % 4).to_u32()
+        let soft = ((a[at] * (4 - fx) + a[at + 1] * fx) * (4 - fy) + (a[at + sw] * (4 - fx) + a[at + sw + 1] * fx) * fy) >> 12
+        let dark = soft * 45 / 100
+        // Black lies under the window, so only the alpha grows.
+        let alpha = cover + dark * (255 - cover) / 255
+        out.push(straight((over & 0xff_ffff) | (alpha << 24)))
+    } }
+    Framed { px: move out, shape: Shape { w, h, row: w } }
+}
