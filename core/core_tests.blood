@@ -20,9 +20,14 @@ test "panels stay on the screen" {
     for p in [Point { x: 0, y: 0 }, Point { x: 99, y: 79 }, Point { x: 50, y: 79 }, Point { x: 99, y: 0 }] {
         let a = beside(p, 30, 20, 4, SCREEN)
         assert a.within(SCREEN) == a && !a.has(p)
+        // Nothing next to the pointer is hidden.
+        assert !a.has(Point { x: p.x + 3, y: p.y + 3 }) && !a.has(Point { x: p.x - 3, y: p.y - 3 })
     }
     let whole = tag_place(SCREEN, 20, 8, 3, SCREEN)
     assert whole.within(SCREEN) == whole
+    let low_one = Area { x: 10, y: 40, w: 60, h: 40 }
+    let inside = tag_place(low_one, 20, 8, 3, SCREEN)
+    assert inside.within(low_one) == inside
 }
 
 test "snapping finds the box and leaves plain ground alone" {
@@ -64,7 +69,7 @@ priv fn picture(s: Shape, kind: u64) -> Vec<u32> {
     px
 }
 
-priv fn comes_back(px: [u32], s: Shape, a: Area, alpha: bool) -> bool needs { std.tasks.Tasks } fails { image.Error } {
+priv fn comes_back(px: [u32], s: Shape, a: Area, alpha: bool) -> bool fails { image.Error } {
     let file = png(px, s, a, alpha, 2)
     let got = image.png_decode(file, image.Caps.default(), .Libpng)?
     if got.w.to_i64() != a.w || got.h.to_i64() != a.h { return false }
@@ -79,14 +84,12 @@ priv fn comes_back(px: [u32], s: Shape, a: Area, alpha: bool) -> bool needs { st
 }
 
 test "every pixel comes back from the PNG" {
-    provide { std.tasks.PoolTasks } {
-        let s = Shape { w: 300, h: 200, row: 320 }
-        for kind in 0u64..4 {
-            let px = picture(s, kind)
-            for a in [s.area(), Area { x: 7, y: 3, w: 1, h: 1 }, Area { x: 299, y: 0, w: 1, h: 200 }, Area { x: 5, y: 199, w: 290, h: 1 }, Area { x: 33, y: 31, w: 201, h: 97 }] {
-                assert comes_back(px, s, a, false)?
-                assert comes_back(px, s, a, true)?
-            }
+    let s = Shape { w: 300, h: 200, row: 320 }
+    for kind in 0u64..4 {
+        let px = picture(s, kind)
+        for a in [s.area(), Area { x: 7, y: 3, w: 1, h: 1 }, Area { x: 299, y: 0, w: 1, h: 200 }, Area { x: 5, y: 199, w: 290, h: 1 }, Area { x: 33, y: 31, w: 201, h: 97 }] {
+            assert comes_back(px, s, a, false)?
+            assert comes_back(px, s, a, true)?
         }
     }
 }

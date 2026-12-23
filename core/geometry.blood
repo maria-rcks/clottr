@@ -60,10 +60,11 @@ pub fn Point.kept_in(p: Point, limit: Area) -> Point {
     Point { x: high(limit.x, low(p.x, limit.right() - 1)), y: high(limit.y, low(p.y, limit.bottom() - 1)) }
 }
 
-/// Where a panel of `w` by `h` goes: beside the pointer, on the side that has room.
+/// Where a panel of `w` by `h` goes while the pointer moves: `gap` away from it, on the sides with more
+/// room, so that it hides nothing next to the pointer.
 pub fn beside(p: Point, w: i64, h: i64, gap: i64, limit: Area) -> Area {
-    let x = if p.x + gap + w <= limit.right() { p.x + gap } else { p.x - gap - w }
-    let y = if p.y + gap + h <= limit.bottom() { p.y + gap } else { p.y - gap - h }
+    let x = if limit.right() - p.x >= p.x - limit.x { p.x + gap } else { p.x - gap - w }
+    let y = if limit.bottom() - p.y >= p.y - limit.y { p.y + gap } else { p.y - gap - h }
     Area { x, y, w, h }.pushed_into(limit)
 }
 

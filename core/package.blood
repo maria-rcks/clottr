@@ -1,7 +1,6 @@
 /// Everything in clottr that needs no Mac.
 Package {
     name: "core"
-    caps: [.Scheduler]
-    test_caps: [.Scheduler]
+    caps: []
     test_deps: [Dep { name: "image", source: .Blood }]
 }

@@ -1,4 +1,4 @@
-/// A PNG encoder for screenshots that uses every core. The picture is cut into strips, each strip is
+/// A PNG encoder for screenshots, made to use every core. The picture is cut into strips, each strip is
 /// packed on its own and ends on a whole byte, and the strips are joined into one stream.
 namespace core
 
@@ -7,7 +7,7 @@ const BLOCK_TOKENS: u64 = 1 << 15
 const MATCH: u32 = 1 << 31
 
 /// One packed strip: a finished IDAT chunk without its zlib frame, and the checksum of what went in.
-priv struct Strip { chunk: Vec<u8>, sum: u32, raw: u64 }
+pub struct Strip { pub chunk: Vec<u8>, pub sum: u32, pub raw: u64 }
 
 priv struct Bits { out: Vec<u8>, held: u64, count: u32 }
 
@@ -262,7 +262,8 @@ priv fn filter_line(line: [u32], above: [u32], alpha: bool, mut out: [u8]) {
     }
 }
 
-priv fn strip(px: [u32], s: Shape, a: Area, from: u64, to: u64, alpha: bool) -> Strip {
+/// Lines `from..to` of part `a`, which lies inside the picture. Strips can be made in any order, on any thread.
+pub fn png_strip(px: [u32], s: Shape, a: Area, from: u64, to: u64, alpha: bool) -> Strip {
     let w = a.w.to_u64()
     let line = 1 + w * (if alpha { 4u64 } else { 3u64 })
     let raw: Vec<u8> = Vec.filled((to - from) * line, 0)
@@ -300,7 +301,7 @@ priv fn add_chunk(mut out: Vec<u8>, name: [u8], data: [u8]) {
 
 /// The Adler-32 checksum of two pieces after each other, `size` being the length of the second.
 @overflow(wrap)
-priv fn joined_sum(a: u32, b: u32, size: u64) -> u32 {
+pub fn joined_sum(a: u32, b: u32, size: u64) -> u32 {
     let m: u64 = 65521
     let a1 = (a & 0xffff).to_u64()
     let a2 = (a >> 16).to_u64()
@@ -311,20 +312,13 @@ priv fn joined_sum(a: u32, b: u32, size: u64) -> u32 {
     (one | (two << 16)).to_u32()
 }
 
-/// The part `a` of a picture as PNG. `scale` is 2 for Retina, which makes other apps show it at the
-/// size it had on screen. Without `alpha` the pixels count as opaque.
-pub fn png(px: [u32], s: Shape, a: Area, alpha: bool, scale: u64) -> Vec<u8> needs { std.tasks.Tasks } {
-    let a = a.within(s.area())
-    let w = a.w.to_u64()
-    let h = a.h.to_u64()
-    let rows = std.num.max<u64>(32, (h + 23) / 24)
-    let starts: Vec<u64> = []
-    let y: u64 = 0
-    while y < h { starts.push(y); y += rows }
-    let strips = std.tasks.par_map_dynamic(starts, 1) { from => strip(px, s, a, from, std.num.min<u64>(h, from + rows), alpha) }
-    let size: u64 = 128
-    for one in strips { size += one.chunk.len() }
-    let out: Vec<u8> = Vec.with_capacity(size)
+/// How many lines each strip gets: at most 24 strips, and never so few lines that packing suffers.
+pub fn png_lines(h: u64) -> u64 { std.num.max<u64>(32, (h + 23) / 24) }
+
+/// What comes before the strips. `scale` is 2 for Retina, which makes other apps show the picture at
+/// the size it had on screen.
+pub fn png_head(w: u64, h: u64, alpha: bool, scale: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(128)
     out.push_bytes(b"\x89PNG\r\n\x1a\n")
     let head: Vec<u8> = []
     head.push_u32_be(w.to_u32())
@@ -337,14 +331,32 @@ pub fn png(px: [u32], s: Shape, a: Area, alpha: bool, scale: u64) -> Vec<u8> nee
     dots.push_u32_be((2835 * scale).to_u32())
     dots.push(1)
     add_chunk(mut out, b"pHYs", dots)
-    let sum: u32 = 1
-    for one in strips {
-        out.push_bytes(one.chunk)
-        sum = joined_sum(sum, one.sum, one.raw)
-    }
+    out
+}
+
+/// What comes after them. `sum` starts at 1 and goes through `joined_sum` with every strip in order.
+pub fn png_tail(sum: u32) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(64)
     let tail: Vec<u8> = [0x03, 0x00]
     tail.push_u32_be(sum)
     add_chunk(mut out, b"IDAT", tail)
     add_chunk(mut out, b"IEND", b"")
+    out
+}
+
+/// The part `a` of a picture as PNG, one strip after the other. Without `alpha` the pixels count as opaque.
+pub fn png(px: [u32], s: Shape, a: Area, alpha: bool, scale: u64) -> Vec<u8> {
+    let a = a.within(s.area())
+    let h = a.h.to_u64()
+    let out = png_head(a.w.to_u64(), h, alpha, scale)
+    let sum: u32 = 1
+    let y: u64 = 0
+    while y < h {
+        let one = png_strip(px, s, a, y, std.num.min<u64>(h, y + png_lines(h)), alpha)
+        out.push_bytes(one.chunk)
+        sum = joined_sum(sum, one.sum, one.raw)
+        y += png_lines(h)
+    }
+    out.push_bytes(png_tail(sum))
     out
 }
