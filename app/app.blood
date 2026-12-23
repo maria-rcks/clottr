@@ -581,7 +581,7 @@ priv fn shot_came(mut a: App, shot: Shot) needs { Mac, std.Unsafe, objc.BlockRun
 }
 
 /// A moment after the last work, not during it.
-priv fn tidy_soon(mut a: App) { a.tidy_at = std.perf.now_ns() + 700_000_000 }
+pub fn tidy_soon(mut a: App) { a.tidy_at = std.perf.now_ns() + 700_000_000 }
 
 /// The PNG is on the clipboard. Saves and shows it as the settings say.
 priv fn job_done(mut a: App, job: u64) needs { Mac, std.Unsafe, objc.BlockRuntime } {
@@ -702,6 +702,7 @@ pub fn settle_reads(mut a: App) -> u64 needs { Mac, std.Unsafe, objc.BlockRuntim
         let text = if verdict is .Take { reader } { a.read_by = .Some(reader); text_by(a.reads[i], reader) } else { a.read_by = .None; "" }
         let r = a.reads.swap_remove(i) catch { std.NotFound {} => { return next } }
         end_reads(move r)
+        tidy_soon(mut a)
         match verdict {
             .Take { .. } => {
                 let _ = Mac.clear_board(a.board)
@@ -765,6 +766,7 @@ pub fn offer_left(mut a: App) needs { Mac, std.Unsafe, objc.BlockRuntime } {
     hold(a.safe, OFFER, Entry { owner: o.png.raw, at: Mac.bytes(o.png), png: 1, size: Mac.length(o.png), marks: own_bytes(o.marks), marks_size: o.marks.len(), ..NOTHING })
     a.offers.push(move o)
     take_menu(mut a)
+    tidy_soon(mut a)
     toast(mut a, "clottr ended unexpectedly. This was open.")
 }
 

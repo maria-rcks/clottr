@@ -46,7 +46,7 @@ def declared(name):
         yield symbol, shape
 
 APPLE = ''.join(f'#import <{h}>\n' for h in '''AppKit/AppKit.h Carbon/Carbon.h CoreGraphics/CoreGraphics.h CoreMedia/CoreMedia.h CoreText/CoreText.h
-    CoreVideo/CoreVideo.h ImageIO/ImageIO.h IOSurface/IOSurface.h VideoToolbox/VideoToolbox.h sys/sysctl.h sys/stat.h signal.h fcntl.h objc/runtime.h objc/message.h libproc.h'''.split())
+    CoreVideo/CoreVideo.h ImageIO/ImageIO.h IOSurface/IOSurface.h VideoToolbox/VideoToolbox.h sys/sysctl.h sys/stat.h signal.h fcntl.h malloc/malloc.h objc/runtime.h objc/message.h libproc.h'''.split())
 EVERY = '#include <stdlib.h>\n#include <stdio.h>\n#include <string.h>\n#include <time.h>\n#include <unistd.h>\n#include <dlfcn.h>\n#include <sys/mman.h>\n#include <sys/stat.h>\n#include <signal.h>\n#include <fcntl.h>\n'
 # The two that Apple's headers leave out, as its open source has them.
 EXTRA = 'extern "C" void *objc_autoreleasePoolPush(void);\nextern "C" void objc_autoreleasePoolPop(void *);\n'

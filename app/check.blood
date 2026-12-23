@@ -902,10 +902,50 @@ priv fn check_odd(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, obj
     failed + say(printed && size > 1000, "printed into a PDF of $size bytes")
 }
 
+/// What malloc handed out, as opposed to what it keeps for later.
+priv fn in_use() -> u64 needs { Mac } {
+    let h = HeapNumbers { pieces: 0, used: 0, most: 0, taken: 0 }
+    Mac.heap_numbers(0, mut h)
+    h.used
+}
+
 priv fn check_memory(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, objc.BlockRuntime } {
+    let failed: u64 = 0
+    tell("${mb(memory_now())} MB, ${mb(in_use())} of it in use by malloc")
+    // The steps before moved pictures that no user would. As after any work, clottr asks once for what is free.
+    tidy_soon(mut a)
+    rest(mut a, 1_500_000_000)
+    tell("${mb(memory_now())} MB after giving back what is free, ${mb(in_use())} in use")
+    // Whether each editor leaves something, or only the first ones.
+    let .Some(p) = made_up(2560, 1664) else { return say(false, "picture in shared memory") }
+    let png = Obj { raw: pack(p.surface, Spot { x: 0, y: 0, w: 2560, h: 1664 }, false, 0, 2) }
+    drop_picture(p)
+    let sizes: [u64; 3] = [0u64; 3]
+    let used: [u64; 3] = [0u64; 3]
+    for half in 0u64..3 {
+        for _i in 0u64..(if half == 0 { 2 } else { 4 }) {
+            let pool = Mac.pool_push()
+            defer Mac.pool_pop(pool)
+            if !edit(mut a, png) { return say(false, "editor") }
+            let none: Vec<u64> = []
+            for tool in [core.Tool.Draw(.Arrow), .Draw(.Blur), .Draw(.Spotlight)] {
+                a.editors[0].tool = tool
+                a.editors[0].edit.chosen = .None
+                let _ = drag_mouse(mut a, 200.0, 180.0, 300.0, 160.0, mut none)
+                let _ = await_job(mut a)
+            }
+            let _ = close_first(mut a)
+        }
+        rest(mut a, 1_200_000_000)
+        sizes[half] = memory_now()
+        used[half] = in_use()
+    }
+    Mac.release(png)
+    failed += say(sizes[2] <= sizes[1] + 1_000_000 && used[2] <= used[1] + 500_000, "the editor opened again and again: ${mb(sizes[0])} MB after 2, ${mb(sizes[1])} after 6, ${mb(sizes[2])} after 10, in use ${mb(used[0])}, ${mb(used[1])} and ${mb(used[2])}, at most 1 MB more")
+    tidy_soon(mut a)
     rest(mut a, 1_500_000_000)
     let left = memory_now()
-    say(left <= MOST_MEMORY, "after all pictures and the editor ${mb(left)} MB are left, at most ${MOST_MEMORY / 1_000_000}")
+    failed + say(left <= MOST_MEMORY, "after all pictures and the editor ${mb(left)} MB are left, at most ${MOST_MEMORY / 1_000_000}")
 }
 
 /// Stands still under a name that run.sh waits for, so that macOS can say what is in memory.
@@ -1006,7 +1046,7 @@ pub fn run_step(ctx: Option<std.ffi.Ptr<u8>>) {
             14 => check_screen(mut a)
             _ => { let bad = check_reading(mut a); drop_keys(mut a); bad }
         }
-        tell("${mb(memory_now())} MB at the end of this step")
+        tell("${mb(memory_now())} MB at the end of this step, ${mb(in_use())} in use by malloc")
         at.write(Step { app: std.hot.box_new<App>(move a), failed: s.failed + failed, ..s })
     }
 }

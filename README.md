@@ -89,7 +89,7 @@ Copy `out/mac` to the Mac. There:
 
 ```sh
 ./link.sh          # makes clottr.app, and clottr-test.app beside it
-./run.sh --test    # opens no window, about a minute
+./run.sh --test    # opens no window, about 75 seconds
 ```
 
 `blood test core` tests everything that needs no Mac. [DESIGN.md](DESIGN.md) says how clottr works.

@@ -19,6 +19,9 @@ pub struct Spot2 { x: f64, y: f64 }
 /// An area in whole pixels.
 @repr(C) @derive(Copy)
 pub struct Spot { x: i64, y: i64, w: i64, h: i64 }
+/// What malloc knows about itself.
+@repr(C) @derive(Copy)
+pub struct HeapNumbers { pieces: u64, used: u64, most: u64, taken: u64 }
 /// C's broken-down time.
 @repr(C) @derive(Copy)
 pub struct Tm { second: i32, minute: i32, hour: i32, day: i32, month: i32, year: i32, weekday: i32, yearday: i32, summer: i32, pad: i32, offset: i64, zone: u64 }
@@ -226,6 +229,7 @@ pub shareable extern service Mac {
     @objc("setShowsPrintPanel:") fn show_print_panel(o: Obj, on: bool) // -NSPrintOperation
     @objc("setShowsProgressPanel:") fn show_print_progress(o: Obj, on: bool) // -NSPrintOperation
     @objc("runOperation") fn run_print(o: Obj) -> bool // -NSPrintOperation
+    fn heap_numbers(zone: u64, mut out: HeapNumbers) = "malloc_zone_statistics" // address: zone
     fn lines(px: u64, count: u64, w: u64, h: u64, row: u64, @ptr mut out: [u32], out_n: u64) -> bool = "clottr_lines"
     fn bounced(px: u64, count: u64, w: u64, h: u64, above: u64, below: u64) -> u64 = "clottr_bounced"
     @c_symbol("clottr_lines") fn keep_lines() -> std.ffi.CFn<fn([u32], u64, u64, u64, mut [u32]) -> bool>
