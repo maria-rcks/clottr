@@ -21,18 +21,24 @@ One hidden panel per display, its layers and the capture settings exist from the
 1. **Shortcut.** Carbon's `RegisterEventHotKey` hands the keys to clottr and not to the app in front, where Cmd+Shift+S often means "Save as". It needs no permission.
 2. **Frozen screen.** ScreenCaptureKit draws the display into shared memory. That memory becomes the content of a layer without a copy, and the panel comes to the front. The panel takes keys without making clottr the active app, so the app in front stays as it was.
 3. **Selecting.** Dimming, frame, sizes and magnifier are layers over the same memory. Moving the mouse moves layers, and the window server draws.
-4. **Mouse up.** The chosen part is copied out of shared memory. The clipboard is claimed at once, with a promise for PNG and TIFF, and other threads make the PNG and hand it over. The encoder is our own: it cuts the picture into strips and packs them on every core. macOS brings the threads. An app that pastes earlier waits only for the rest of that work.
+4. **Mouse up.** The chosen part is copied out of shared memory. The clipboard is claimed at once, with a promise for PNG and TIFF, and other threads make the PNG and hand it over. The encoder is our own: it cuts the picture into strips and packs them on every core. macOS brings the threads. The buffers lie in a mapping of their own that goes back to macOS with the job, because blocks of this size left holes in malloc's regions that stayed with clottr. An app that pastes earlier waits only for the rest of that work.
 5. **Editor.** It opens after the clipboard is claimed, never before.
 
 After each finished change, step 4 runs again for the edited picture. Closing hands over what is still missing. If nothing changed since the last time, clottr leaves the clipboard alone, because something else may be on it by then.
 
 ## Editor
 
-One buffer holds the capture, a list holds the drawings, and `core/` paints both into the buffer that is shown, copied and saved. So what you see is what gets pasted. Blur, pixelate and erase replace the pixels in every picture that leaves clottr. The original stays in memory for undo, and on disk only if earlier captures are kept.
+`core` holds the original pixels and a list of marks, and one function paints any part of both. The screen shows it in tiles of 512 pixels, and only tiles under a change are painted again. The clipboard and files get the same function's pixels, so what you see is what gets pasted.
+
+Undo keeps whole states: marks are only numbers, and nothing can be forgotten. After each finished change the clipboard is claimed and filled as after a capture. Closing asks nothing.
+
+Blur and pixelate are made from one average color per square, so two texts with the same averages come out the same, and neither can be read back. Their soft edge lies outside of what they hide. The original leaves clottr only without what was hidden, and is gone when the window closes.
+
+The bar has nine places. A long press or a right click brings out the relatives of a tool, and a letter reaches each directly: V C A L R O P H T N B X E S.
 
 ## Look
 
-Dark, calm, native controls, SF Symbols, accent `#E51732`. Little text, nothing that explains the obvious.
+Dark, calm, native controls in the settings, accent `#E51732`. Little text, nothing that explains the obvious. The signs are our own, kept as paths in `core/sign.blood`, so no system symbols have to be loaded.
 
 Pictures are sRGB, so a color read from one is the color a web page would write.
 
@@ -53,7 +59,7 @@ These fail the build or the test. Raising one is a decision, not a fix.
 | | At most | Checked by |
 |---|---|---|
 | App on disk, with everything in it | 600,000 bytes | `build-mac.sh`, `link.sh` |
-| Memory while waiting, hidden overlay included, and again after 30 pictures | 25 MB | `run.sh --test` |
+| Memory while waiting, hidden overlay included, and again after 60 pictures, preview, settings and editor | 25 MB | `run.sh --test` |
 | Processor in 10 seconds of waiting, seen from outside | nothing | `run.sh --test` |
 
 There is no timer unless a delayed capture or the preview needs one, and one look back 0.7 seconds after the last work, which hands free memory to macOS. The picture of the screen leaves memory when its PNG is made, the PNG when the preview closes.

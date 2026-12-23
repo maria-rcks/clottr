@@ -17,6 +17,8 @@ Press **⇧⌘S**, drag, and paste. The picture is on the clipboard when the mou
 | Return | the whole screen |
 | Escape | never mind |
 
+A click on the small preview opens the editor. Every finished change is on the clipboard by itself, and closing asks nothing.
+
 clottr lives in the menu bar. It asks for one permission, screen recording, and talks to nobody.
 
 ## Build
@@ -29,6 +31,6 @@ out/mac/link.sh              # on the Mac, makes clottr.app
 out/mac/run.sh --test        # opens nothing, about 20 seconds
 ```
 
-`blood test core` tests everything that needs no Mac.
+`blood test core` tests everything that needs no Mac. `draw DIR pictures` and `tools/check-png.py DIR` read 300 PNGs back with zlib.
 
 What it will do is in [FEATURES.md](FEATURES.md), how it works in [DESIGN.md](DESIGN.md), and what was read to write it in [ORIGINS.md](ORIGINS.md). MIT license.
