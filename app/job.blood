@@ -1,0 +1,178 @@
+/// From a chosen part of a picture to the clipboard. The clipboard is claimed at once, the PNG is made
+/// on other threads, and an app that pastes meanwhile waits only for the rest.
+namespace clottr
+
+@repr(C) @derive(Copy)
+pub struct Job {
+    sample: Obj, surface: Obj, area: Spot,
+    window: u64, reach: u64, scale: u64,
+    mail: u64, board: Obj, claim: i64, done: Obj,
+    data: u64, small: u64, small_size: u64,
+    released: u64, claimed: u64, packed: u64, ready: u64,
+}
+
+priv fn at(job: u64) -> std.ffi.MutPtr<Job> needs { std.Unsafe } { std.ffi.MutPtr.from_raw<Job>(job) }
+pub fn job_at(job: u64) -> Job needs { std.Unsafe } { at(job).read() }
+
+/// Takes over the picture. `released` is when the mouse button came up.
+pub fn start_job(p: Picture, area: Spot, window: bool, reach: u64, scale: u64, copy: bool, small_size: u64, mail: u64, board: Obj, hand: Obj, released: u64) -> u64 needs { Mac, std.Unsafe } {
+    let job = Mac.calloc(1, std.mem.size_of<Job>())
+    let claim: i64 = -1
+    if copy {
+        // The hand has to know the job before the clipboard can ask for it.
+        let _ = Mac.set_field(hand, c"job", job)
+        let kinds = Mac.autorelease(Mac.new(Mac.array_class()))
+        Mac.add(kinds, ns("public.png"))
+        Mac.add(kinds, ns("public.tiff"))
+        claim = Mac.claim(board, kinds, hand)
+    }
+    at(job).write(Job {
+        sample: p.sample, surface: p.surface, area, window: if window { 1 } else { 0 }, reach, scale,
+        mail, board, claim, done: Mac.semaphore(0), data: 0, small: 0, small_size,
+        released, claimed: std.perf.now_ns(), packed: 0, ready: 0,
+    })
+    Mac.run_on(Mac.work_queue(33, 0), job, Mac.on_encode())
+    job
+}
+
+/// The PNG, waiting for it if needed. Zero if it could not be made.
+pub fn wait_for(job: u64) -> u64 needs { Mac, std.Unsafe } {
+    let done = at(job).read().done
+    if Mac.wait(done, Mac.after(0, 10 * SECOND)) != 0 { return 0 }
+    let _ = Mac.signal(done)
+    at(job).read().data
+}
+
+/// One PNG in the making. `out` leads to a `Piece` for every strip.
+@repr(C) @derive(Copy)
+pub struct Work { px: u64, count: u64, w: u64, h: u64, row: u64, area: Spot, alpha: u64, lines: u64, out: u64 }
+@repr(C) @derive(Copy)
+pub struct Piece { data: Obj, raw: u64, sum: u64 }
+
+/// Makes one strip. macOS calls this on as many threads as it has cores to spare.
+@c_fn("clottr_strip")
+pub fn make_strip(work: u64, i: u64) {
+    provide { std.Unsafe, Mac } {
+        let w = std.ffi.Ptr.from_raw<Work>(work).read()
+        Mac.strip(w.px, w.count, w.w, w.h, w.row, w.area, w.alpha == 1, i * w.lines, std.num.min<u64>(w.area.h.to_u64(), (i + 1) * w.lines), w.out + i * std.mem.size_of<Piece>())
+    }
+}
+
+@c_fn("clottr_strip_of")
+pub fn strip_of(px: [u32], w: u64, h: u64, row: u64, a: Spot, alpha: bool, from: u64, to: u64, out: u64) {
+    provide { std.Unsafe, Mac } {
+        let one = core.png_strip(px, core.Shape { w, h, row }, core.Area { x: a.x, y: a.y, w: a.w, h: a.h }, from, to, alpha)
+        let data = Mac.init_data(Mac.alloc(Mac.data_class()), one.chunk, one.chunk.len())
+        std.ffi.MutPtr.from_raw<Piece>(out).write(Piece { data, raw: one.raw, sum: one.sum.to_u64() })
+    }
+}
+
+/// PNG data for the part `area`, which lies inside the picture. The caller owns the result.
+@c_fn("clottr_png")
+pub fn png_at(px: u64, count: u64, w: u64, h: u64, row: u64, area: Spot, alpha: bool, scale: u64) -> u64 {
+    provide { std.Unsafe, Mac } {
+        let lines = core.png_lines(area.h.to_u64())
+        let n = (area.h.to_u64() + lines - 1) / lines
+        let out = Mac.calloc(n, std.mem.size_of<Piece>())
+        let work = Mac.calloc(1, std.mem.size_of<Work>())
+        std.ffi.MutPtr.from_raw<Work>(work).write(Work { px, count, w, h, row, area, alpha: if alpha { 1 } else { 0 }, lines, out })
+        Mac.apply(n, 0, work, Mac.on_strip())
+        let file = Mac.new(Mac.data_class())
+        let head = core.png_head(area.w.to_u64(), area.h.to_u64(), alpha, scale)
+        Mac.append(file, head, head.len())
+        let sum: u32 = 1
+        for i in 0..n {
+            let piece = std.ffi.Ptr.from_raw<Piece>(out).read_at(i)
+            Mac.append_data(file, piece.data)
+            Mac.release(piece.data)
+            sum = core.joined_sum(sum, piece.sum.to_u32(), piece.raw)
+        }
+        let tail = core.png_tail(sum)
+        Mac.append(file, tail, tail.len())
+        Mac.free(work)
+        Mac.free(out)
+        file.raw
+    }
+}
+
+/// The PNG of a window with its shadow. The caller holds the pixels still and owns the result.
+@c_fn("clottr_window")
+pub fn window_png(px: [u32], w: u64, h: u64, row: u64, reach: u64, scale: u64) -> u64 {
+    provide { Mac } {
+        let f = core.framed(px, core.Shape { w, h, row }, reach)
+        Mac.png_of(f.px, f.px.len(), f.shape.w, f.shape.h, f.shape.row, Spot { x: 0, y: 0, w: f.shape.w.to_i64(), h: f.shape.h.to_i64() }, true, scale)
+    }
+}
+
+/// The PNG of a part of a picture in shared memory, or of a whole window.
+pub fn pack(p: Obj, area: Spot, window: bool, reach: u64, scale: u64) -> u64 needs { Mac } {
+    let w = Mac.surface_width(p)
+    let h = Mac.surface_height(p)
+    let row = Mac.row_bytes(p) / 4
+    let count = row * (h - 1) + w
+    let _ = Mac.lock(p, 1, 0)
+    defer { let _ = Mac.unlock(p, 1, 0) }
+    if window { Mac.window_png(Mac.base(p), count, w, h, row, reach, scale) } else { Mac.png_at(Mac.base(p), count, w, h, row, area, false, scale) }
+}
+
+/// Moves the sides of `area` to edges nearby.
+@c_fn("clottr_snap")
+pub fn snap_area(px: [u32], w: u64, h: u64, row: u64, reach: i64, mut area: Spot) {
+    let a = core.snapped(px, core.Shape { w, h, row }, core.Area { x: area.x, y: area.y, w: area.w, h: area.h }, reach)
+    area = Spot { x: a.x, y: a.y, w: a.w, h: a.h }
+}
+
+/// A picture at most `most` pixels wide or high.
+pub fn shrunk(data: Obj, most: u64) -> Option<Obj> needs { Mac, std.Unsafe } {
+    let .Some(source) = Mac.picture_source(data, 0) else { return .None }
+    defer Mac.release(source)
+    let how = Mac.autorelease(Mac.new(Mac.dictionary_class()))
+    Mac.put(how, Mac.yes_number(Mac.number_class(), true), Mac.key_always().read())
+    Mac.put(how, Mac.real_number(Mac.number_class(), most.to_f64()), Mac.key_most().read())
+    Mac.small_picture(source, 0, how)
+}
+
+@c_fn("clottr_encode")
+pub fn encode_job(job: u64) {
+    provide { std.Unsafe, Mac } {
+        let pool = Mac.pool_push()
+        defer Mac.pool_pop(pool)
+        let j = at(job).read()
+        j.data = pack(j.surface, j.area, j.window == 1, j.reach, j.scale)
+        // The whole screen leaves memory here, only the PNG stays.
+        Mac.release(j.sample)
+        j.packed = std.perf.now_ns()
+        at(job).write(j)
+        let _ = Mac.signal(j.done)
+        if j.small_size > 0 && j.data != 0 {
+            if shrunk(Obj { raw: j.data }, j.small_size) is .Some(small) { j.small = small.raw }
+            at(job).write(j)
+        }
+        Mac.run_on(Obj { raw: Mac.main_queue().raw() }, job, Mac.on_encoded())
+    }
+}
+
+/// Back on the main thread: hands the PNG over, unless something else was copied since.
+@c_fn("clottr_encoded")
+pub fn encoded(job: u64) {
+    provide { std.Unsafe, Mac } {
+        let j = at(job).read()
+        if j.data != 0 && j.claim >= 0 && Mac.changes(j.board) == j.claim {
+            let _ = Mac.set_data(j.board, Obj { raw: j.data }, ns("public.png"))
+        }
+        j.ready = std.perf.now_ns()
+        at(job).write(j)
+        push(j.mail, PACKED, job)
+    }
+}
+
+/// Ends a job. The PNG goes to the caller, who releases it.
+pub fn end_job(job: u64, hand: Obj) -> Job needs { Mac, std.Unsafe } {
+    let j = at(job).read()
+    let now: u64 = 0
+    let _ = Mac.get_field(hand, c"job", mut now)
+    if now == job { let _ = Mac.set_field(hand, c"job", 0) }
+    Mac.drop_semaphore(j.done)
+    Mac.free(job)
+    j
+}

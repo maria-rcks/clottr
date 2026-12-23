@@ -41,12 +41,30 @@ priv fn answer_of(start: (objc.OnceBlock<fn(Option<Obj>, Option<Obj>) -> ()>) ->
     .Ok(a)
 }
 
+/// What macOS knows about displays, windows and apps. Takes long, so it is asked ahead.
+pub fn ask_content() -> Result<Obj, str> needs { Mac, std.Unsafe, objc.BlockRuntime } {
+    let got = answer_of() { block => Mac.content(Mac.content_class(), false, false, block) }
+    match got { .Ok(a) => .Ok(Obj { raw: a.value }), .Err(e) => .Err(e) }
+}
+
+priv fn new_config(w: u64, h: u64) -> Obj needs { Mac, std.Unsafe } {
+    let config = Mac.new(Mac.config_class())
+    Mac.set_width(config, w)
+    Mac.set_height(config, h)
+    Mac.set_shows_cursor(config, false)
+    Mac.set_pixel_format(config, BGRA)
+    Mac.set_color_space_name(config, Mac.srgb_name().read())
+    Mac.set_resolution(config, 1)
+    config
+}
+
 /// Prepares display `id`. With `hide_own`, clottr's own windows stay out of the picture.
-pub fn prepare(id: u32, hide_own: bool) -> Result<Ready, str> needs { Mac, std.Unsafe, objc.BlockRuntime } {
-    let found = answer_of() { block => Mac.content(Mac.content_class(), false, false, block) }
-    let content = match found { .Ok(a) => Obj { raw: a.value }, .Err(e) => { return .Err(e) } }
+pub fn prepare(content: Obj, id: u32, hide_own: bool) -> Option<Ready> needs { Mac, std.Unsafe } {
     let displays = Mac.displays(content)
     let own = Mac.new(Mac.array_class())
+    let none = Mac.new(Mac.array_class())
+    defer Mac.release(own)
+    defer Mac.release(none)
     let apps = Mac.applications(content)
     for i in 0..Mac.count(apps) {
         let one = Mac.at(apps, i)
@@ -55,29 +73,91 @@ pub fn prepare(id: u32, hide_own: bool) -> Result<Ready, str> needs { Mac, std.U
     for i in 0..Mac.count(displays) {
         let display = Mac.at(displays, i)
         if Mac.display_id(display) != id { continue }
-        let filter = Mac.init_filter(Mac.alloc(Mac.filter_class()), display, own, Mac.new(Mac.array_class()))
+        let filter = Mac.init_filter(Mac.alloc(Mac.filter_class()), display, own, none)
         let scale = Mac.pixel_scale(filter).to_f64()
         let frame = Mac.frame(display)
         let width = (frame.w * scale).to_u64()
         let height = (frame.h * scale).to_u64()
-        let config = Mac.new(Mac.config_class())
-        Mac.set_width(config, width)
-        Mac.set_height(config, height)
-        Mac.set_shows_cursor(config, false)
-        Mac.set_pixel_format(config, BGRA)
-        Mac.set_color_space_name(config, Mac.srgb_name().read())
-        Mac.set_resolution(config, 1)
-        return .Ok(Ready { filter, config, frame, width, height, hides_own: Mac.count(own) > 0 })
+        return .Some(Ready { filter, config: new_config(width, height), frame, width, height, hides_own: Mac.count(own) > 0 })
     }
-    .Err("display not found")
+    .None
+}
+
+pub fn drop_ready(r: Ready) needs { Mac } { Mac.release(r.filter); Mac.release(r.config) }
+
+/// A picture on its way. `index` says for which screen.
+@repr(C) @derive(Copy)
+pub struct Shot { mail: u64, index: u64, sample: u64, begun: u64, taken: u64 }
+
+/// Asks for a picture and returns. The answer comes as a `SHOT` note with a `Shot` to free.
+pub fn shoot(r: Ready, mail: u64, index: u64) needs { Mac, std.Unsafe, objc.BlockRuntime } {
+    let slot = Mac.calloc(1, std.mem.size_of<Shot>())
+    let begun = std.perf.now_ns()
+    let block = Mac.pair_block() { value, _error =>
+        let sample: u64 = if value is .Some(o) { Mac.retain(o).raw } else { 0 }
+        std.ffi.MutPtr.from_raw<Shot>(slot).write(Shot { mail, index, sample, begun, taken: std.perf.now_ns() })
+        Mac.run_on(Obj { raw: Mac.main_queue().raw() }, slot, Mac.on_shot())
+    }
+    Mac.shoot(Mac.shot_class(), r.filter, r.config, block)
+    objc.once_block_release(move block)
+}
+
+@c_fn("clottr_shot")
+pub fn shot_arrived(slot: u64) {
+    provide { std.Unsafe, Mac } { push(std.ffi.Ptr.from_raw<Shot>(slot).read().mail, SHOT, slot) }
+}
+
+/// The frontmost ordinary window of another app under `p`, which counts points from the upper left.
+@derive(Copy)
+pub struct Found { id: u32, frame: Rect }
+
+pub fn windows_now() -> Vec<Found> needs { Mac } {
+    let out: Vec<Found> = []
+    let .Some(list) = Mac.window_list(17, 0) else { return out }
+    defer Mac.release(list)
+    for i in 0..Mac.count(list) {
+        let one = Mac.at(list, i)
+        let layer: u32 = if Mac.get(one, ns("kCGWindowLayer")) is .Some(n) { Mac.number(n) } else { 1 }
+        let owner: u32 = if Mac.get(one, ns("kCGWindowOwnerPID")) is .Some(n) { Mac.number(n) } else { 0 }
+        let clear = if Mac.get(one, ns("kCGWindowAlpha")) is .Some(n) { Mac.real(n) == 0.0 } else { false }
+        if layer != 0 || clear || owner == Mac.pid().to_u32() { continue }
+        let id: u32 = if Mac.get(one, ns("kCGWindowNumber")) is .Some(n) { Mac.number(n) } else { 0 }
+        let frame = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+        if Mac.get(one, ns("kCGWindowBounds")) is .Some(b) { let _ = Mac.rect_from(b, mut frame) }
+        if frame.w >= 40.0 && frame.h >= 40.0 { out.push(Found { id, frame }) }
+    }
+    out
+}
+
+/// One window by itself, also where others cover it. Corners are see-through.
+pub fn take_window(id: u32, scale: f64) -> Result<Picture, str> needs { Mac, std.Unsafe, objc.BlockRuntime } {
+    let content = match ask_content() { .Ok(c) => c, .Err(e) => { return .Err(e) } }
+    defer Mac.release(content)
+    let windows = Mac.windows(content)
+    for i in 0..Mac.count(windows) {
+        let one = Mac.at(windows, i)
+        if Mac.window_id(one) != id { continue }
+        let frame = Mac.frame(one)
+        let filter = Mac.init_window_filter(Mac.alloc(Mac.filter_class()), one)
+        let config = new_config((frame.w * scale).to_u64(), (frame.h * scale).to_u64())
+        Mac.set_no_shadow(config, true)
+        let r = Ready { filter, config, frame, width: 0, height: 0, hides_own: false }
+        defer drop_ready(r)
+        return take(r)
+    }
+    .Err("the window is gone")
+}
+
+pub fn picture_of(sample: Obj) -> Option<Picture> needs { Mac } {
+    let .Some(image) = Mac.image_of(sample) else { return .None }
+    let .Some(surface) = Mac.surface_of(image) else { return .None }
+    .Some(Picture { sample, surface, width: Mac.surface_width(surface), height: Mac.surface_height(surface), row: Mac.row_bytes(surface) })
 }
 
 pub fn take(r: Ready) -> Result<Picture, str> needs { Mac, std.Unsafe, objc.BlockRuntime } {
     let got = answer_of() { block => Mac.shoot(Mac.shot_class(), r.filter, r.config, block) }
     let sample = match got { .Ok(a) => Obj { raw: a.value }, .Err(e) => { return .Err(e) } }
-    let .Some(image) = Mac.image_of(sample) else { return .Err("picture without pixels") }
-    let .Some(surface) = Mac.surface_of(image) else { return .Err("picture outside shared memory") }
-    .Ok(Picture { sample, surface, width: Mac.surface_width(surface), height: Mac.surface_height(surface), row: Mac.row_bytes(surface) })
+    match picture_of(sample) { .Some(p) => .Ok(p), .None => { Mac.release(sample); .Err("picture without pixels") } }
 }
 
 pub fn drop_picture(p: Picture) needs { Mac } { Mac.release(p.sample) }
@@ -97,9 +177,4 @@ priv fn encode(p: Picture, writer: Option<Obj>) -> bool needs { Mac } {
 pub fn write_png(p: Picture, path: std.ffi.CStr) -> bool needs { Mac } {
     let url = Mac.file_url(Mac.url_class(), Mac.string(Mac.string_class(), path))
     encode(p, Mac.file_writer(url, Mac.string(Mac.string_class(), c"public.png"), 1, 0))
-}
-
-pub fn png_data(p: Picture) -> Option<Obj> needs { Mac } {
-    let data = Mac.new(Mac.data_class())
-    if encode(p, Mac.data_writer(data, Mac.string(Mac.string_class(), c"public.png"), 1, 0)) { .Some(data) } else { Mac.release(data); .None }
 }

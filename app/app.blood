@@ -1,0 +1,546 @@
+/// clottr itself: one loop that sleeps until a key, the mouse or a note wakes it.
+namespace clottr
+
+pub const DO_AREA: u64 = 0
+pub const DO_WINDOW: u64 = 1
+pub const DO_SCREEN: u64 = 2
+pub const DO_AGAIN: u64 = 3
+const DO_LATER: u64 = 4
+const DO_SETTINGS: u64 = 5
+const DO_QUIT: u64 = 6
+
+/// The logo, whose shape is all a menu bar needs.
+const LOGO: str = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><path fill-rule='evenodd' d='M32,1c5.5,12 23,23 23,39c0,12.7 -10.3,23 -23,23c-12.7,0 -23,-10.3 -23,-23c0,-16 17.5,-27 23,-39zM19,28h9v4.4h-4.6v4.6h-4.4zM19,54h9v-4.4h-4.6v-4.6h-4.4zM45,28h-9v4.4h4.6v4.6h4.4zM45,54h-9v-4.4h4.6v-4.6h4.4z'/></svg>"
+
+pub struct Screen { id: u32, ready: Option<Ready>, overlay: Overlay, frame: Rect, free: Rect, scale: f64, shape: core.Shape, shot: Option<Picture> }
+
+/// What is being chosen on the frozen screen.
+@derive(Copy)
+pub struct Pick {
+    windows: bool, screen: u64, begun: u64
+    from: Option<core.Point>, at: core.Point, area: Option<core.Area>, window: u32
+    /// Where the pointer is on the screen in pixels, finer than one pixel.
+    x: f64, y: f64, sight: Sight
+    /// Modifiers still held from the shortcut. They count only after they were let go once.
+    stale: u64, flags: u64, lens: bool, moving: bool
+    /// When the button came up, if the picture wasn't there yet.
+    released: u64
+}
+
+pub struct App {
+    app: Obj, hand: Obj, mail: u64, board: Obj, panel_class: Obj, item: Obj
+    prefs: Prefs, hotkeys: Vec<Obj>, screens: Vec<Screen>
+    picking: bool, pick: Pick, found: Vec<Found>
+    /// The next picture is for: nothing, the whole screen, or the same area again.
+    wanted: u64, asked: u64, last: Option<(u64, core.Area)>
+    /// None or one of each.
+    previews: Vec<Preview>, settings: Vec<Settings>
+    timer: u64, quiet: bool, jobs: u64, finished: Option<Job>
+}
+
+const NO_PICK: Pick = Pick {
+    windows: false, screen: 0, begun: 0, from: .None, at: core.Point { x: 0, y: 0 }, area: .None, window: 0, x: 0.0, y: 0.0,
+    sight: Sight { ox: 0.0, oy: 0.0, zoom: 1.0 }, stale: 0, flags: 0, lens: true, moving: false, released: 0,
+}
+
+/// Prepares everything a shortcut will need. Quiet, it shows nothing and uses `board` instead of the clipboard.
+pub fn start(quiet: bool, board: Obj) -> App needs { Mac, std.Unsafe, objc.BlockRuntime } {
+    let app = Mac.app(Mac.app_class())
+    let _ = Mac.set_policy(app, 1)
+    Mac.finish_launching(app)
+    let mail = new_mail()
+    let hand = make_hand(mail)
+    let _ = listen(mail)
+    let a = App {
+        app, hand, mail, board, panel_class: make_panel_class(), item: Obj { raw: 0 },
+        prefs: load_prefs(), hotkeys: [], screens: [], picking: false, pick: NO_PICK, found: [],
+        wanted: 0, asked: 0, last: .None, previews: [], settings: [], timer: 0, quiet, jobs: 0, finished: .None,
+    }
+    Mac.observe(Mac.center(Mac.center_class()), hand, Mac.sel(c"screens:"), ns("NSApplicationDidChangeScreenParametersNotification"), 0)
+    if !quiet {
+        let item = Mac.retain(Mac.bar_item(Mac.bar(Mac.bar_class()), -2.0))
+        let button = Mac.button(item)
+        if Mac.init_image(Mac.alloc(Mac.image_class()), Mac.data_of(Mac.data_class(), LOGO, LOGO.len())) is .Some(image) {
+            Mac.set_image_size(image, Spot2 { x: 18.0, y: 18.0 })
+            Mac.set_template(image, true)
+            Mac.set_image(button, image)
+            Mac.release(image)
+        } else { Mac.set_title(button, ns("clottr")) }
+        a.item = item
+    }
+    take_keys(mut a)
+    build_screens(mut a)
+    a
+}
+
+/// Registers the shortcuts and writes them into the menu.
+pub fn take_keys(mut a: App) needs { Mac } {
+    drop_keys(mut a)
+    for i in 0u64..4 {
+        if !a.prefs.keys[i].set { continue }
+        if register((i + 1).to_u32(), a.prefs.keys[i].code, a.prefs.keys[i].carbon()) is .Ok(k) { a.hotkeys.push(k) }
+    }
+    if a.quiet { return }
+    let menu = Mac.new(Mac.menu_class())
+    for (name, tag) in [("Area", DO_AREA), ("Window", DO_WINDOW), ("Screen", DO_SCREEN), ("Same Area", DO_AGAIN), ("Screen in 3 Seconds", DO_LATER), ("", 0), ("Settings…", DO_SETTINGS), ("", 0), ("Quit clottr", DO_QUIT)] {
+        if name.is_empty() { Mac.add_item(menu, Mac.separator(Mac.item_class())); continue }
+        let one = Mac.init_item(Mac.alloc(Mac.item_class()), ns(name), Mac.sel(c"act:"), ns(""))
+        Mac.set_target(one, a.hand)
+        Mac.set_tag(one, tag.to_i64())
+        if tag < 4 && a.prefs.keys[tag].set {
+            Mac.set_item_key(one, Mac.lower(ns(a.prefs.keys[tag].label)))
+            Mac.set_item_mods(one, a.prefs.keys[tag].mods)
+        }
+        Mac.add_item(menu, one)
+        Mac.release(one)
+    }
+    Mac.set_menu(a.item, menu)
+    Mac.release(menu)
+}
+
+pub fn drop_keys(mut a: App) needs { Mac } {
+    for k in a.hotkeys { let _ = Mac.drop_hotkey(k) }
+    a.hotkeys.clear()
+}
+
+/// Builds the hidden panels, and the capture settings if macOS allows capturing.
+pub fn build_screens(mut a: App) needs { Mac, std.Unsafe, objc.BlockRuntime } {
+    for s in a.screens {
+        drop_overlay(s.overlay)
+        if s.ready is .Some(r) { drop_ready(r) }
+    }
+    a.screens.clear()
+    let list = Mac.screens(Mac.screen_class())
+    for i in 0..Mac.count(list) {
+        let one = Mac.at(list, i)
+        let id: u32 = if Mac.get(Mac.description(one), ns("NSScreenNumber")) is .Some(n) { Mac.number(n) } else { 0 }
+        let frame = Mac.frame(one)
+        let scale = Mac.backing(one)
+        let w = (frame.w * scale).to_u64()
+        a.screens.push(Screen {
+            id, ready: .None, overlay: build_overlay(a.panel_class, frame, scale), frame, free: Mac.free_frame(one), scale,
+            shape: core.Shape { w, h: (frame.h * scale).to_u64(), row: w }, shot: .None,
+        })
+    }
+    // Lays the layers out once, so that the first shortcut finds nothing left to do.
+    Mac.flush(Mac.transaction_class())
+    if !Mac.may_capture() { return }
+    if ask_content() is .Ok(content) {
+        for i in 0..a.screens.len() { a.screens[i].ready = prepare(content, a.screens[i].id, true) }
+        Mac.release(content)
+    }
+}
+
+/// Whether capturing can start. If not, asks once, and later opens the right page of System Settings.
+priv fn allowed(mut a: App) -> bool needs { Mac, std.Unsafe, objc.BlockRuntime } {
+    if Mac.may_capture() {
+        let missing = a.screens.len() == 0
+        for s in a.screens { if s.ready is .None { missing = true } }
+        if missing { build_screens(mut a) }
+        return true
+    }
+    if !a.quiet {
+        if Mac.saved_text(Mac.defaults(Mac.defaults_class()), ns("asked")) is .None {
+            keep("asked", "1")
+            let _ = Mac.ask_capture()
+        } else {
+            let _ = Mac.open_url(Mac.workspace(Mac.workspace_class()), Mac.url(Mac.url_class(), ns("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")))
+        }
+    }
+    false
+}
+
+/// Finds the pointer: its screen, and its place there in pixels.
+priv fn pointer(a: App) -> (u64, f64, f64) needs { Mac } {
+    let m = Mac.mouse(Mac.event_class())
+    let at: u64 = 0
+    for i in 0..a.screens.len() {
+        let f = a.screens[i].frame
+        if m.x >= f.x && m.x < f.x + f.w && m.y > f.y && m.y <= f.y + f.h { at = i }
+    }
+    let s = a.screens[at]
+    (at, (m.x - s.frame.x) * s.scale, (s.frame.y + s.frame.h - m.y) * s.scale)
+}
+
+/// Puts the pointer on pixel `x`, `y` of the chosen screen.
+priv fn put_pointer(mut a: App, x: f64, y: f64) needs { Mac } {
+    a.pick.x = x
+    a.pick.y = y
+    let s = a.screens[a.pick.screen]
+    if a.quiet { return }
+    if s.ready is .Some(r) {
+        let _ = Mac.warp(Spot2 { x: r.frame.x + x / s.scale, y: r.frame.y + y / s.scale })
+        // Without this, macOS holds the pointer still for a moment.
+        let _ = Mac.tie_mouse(true)
+    }
+}
+
+pub fn begin_pick(mut a: App, windows: bool) needs { Mac, std.Unsafe, objc.BlockRuntime } {
+    if a.picking || !allowed(mut a) { return }
+    let flags = if a.quiet { 0 } else { Mac.flags_now(Mac.event_class()) & MODIFIERS }
+    let (screen, x, y) = pointer(a)
+    a.pick = Pick { windows, screen, begun: std.perf.now_ns(), x, y, stale: flags, ..NO_PICK }
+    a.picking = true
+    // The picture is asked for first. The panels come to the front meanwhile and stay out of it.
+    for i in 0..a.screens.len() { if a.screens[i].ready is .Some(r) { shoot(r, a.mail, i) } }
+    a.found = if windows { windows_now() } else { [] }
+    place(mut a)
+    if a.quiet { return }
+    for i in 0..a.screens.len() { if i != screen { Mac.show(a.screens[i].overlay.panel) } }
+    Mac.show_key(a.screens[screen].overlay.panel, 0)
+    Mac.use_cursor(Mac.crosshair(Mac.cursor_class()))
+}
+
+priv fn on_pixel(p: Pick, limit: core.Area) -> core.Point {
+    core.Point { x: (p.sight.ox + p.x / p.sight.zoom).floor().to_i64(), y: (p.sight.oy + p.y / p.sight.zoom).floor().to_i64() }.kept_in(limit)
+}
+
+/// Works out the selection from pointer and keys, and draws it.
+pub fn place(mut a: App) needs { Mac, std.Unsafe } {
+    let s = a.screens[a.pick.screen]
+    let limit = s.shape.area()
+    let to = on_pixel(a.pick, limit)
+    let flags = a.pick.flags & ~a.pick.stale
+    if a.pick.from is .Some(f) {
+        if a.pick.moving {
+            let by = core.Point { x: to.x - a.pick.at.x, y: to.y - a.pick.at.y }
+            a.pick.from = .Some(core.Point { x: f.x + by.x, y: f.y + by.y }.kept_in(limit))
+        }
+    }
+    a.pick.at = to
+    a.pick.area = .None
+    if a.pick.windows {
+        if s.ready is .Some(r) {
+            let px = r.frame.x + a.pick.x / s.scale
+            let py = r.frame.y + a.pick.y / s.scale
+            for w in a.found {
+                let f = w.frame
+                if px < f.x || py < f.y || px >= f.x + f.w || py >= f.y + f.h { continue }
+                a.pick.window = w.id
+                a.pick.area = .Some(core.Area { x: ((f.x - r.frame.x) * s.scale).to_i64(), y: ((f.y - r.frame.y) * s.scale).to_i64(), w: (f.w * s.scale).to_i64(), h: (f.h * s.scale).to_i64() }.within(limit))
+                break
+            }
+        }
+    } else if a.pick.from is .Some(from) {
+        let area = core.dragged(from, to, flags & SHIFT != 0, limit)
+        if flags & OPTION != 0 {
+            if s.shot is .Some(p) { area = fitted(p, area, 12 * s.scale.to_i64()) }
+        }
+        a.pick.area = .Some(area)
+    }
+    at_once() {
+        for i in 0..a.screens.len() {
+            let mine = i == a.pick.screen
+            let frozen = a.screens[i].shot is .Some(_)
+            arrange(a.screens[i].overlay, if mine { a.pick.sight } else { WHOLE }, if mine { a.pick.area } else { .None }, to, mine && a.pick.lens && a.pick.from is .Some(_) && !a.pick.windows, frozen)
+        }
+    }
+}
+
+priv fn fitted(p: Picture, area: core.Area, reach: i64) -> core.Area needs { Mac } {
+    let spot = Spot { x: area.x, y: area.y, w: area.w, h: area.h }
+    let _ = Mac.lock(p.surface, 1, 0)
+    Mac.best_edges(Mac.base(p.surface), p.row / 4 * (p.height - 1) + p.width, p.width, p.height, p.row / 4, reach, mut spot)
+    let _ = Mac.unlock(p.surface, 1, 0)
+    core.Area { x: spot.x, y: spot.y, w: spot.w, h: spot.h }
+}
+
+/// Hides the panels and lets go of every picture that nobody took.
+pub fn end_pick(mut a: App) needs { Mac } {
+    a.picking = false
+    a.found.clear()
+    at_once() { for s in a.screens { thaw(s.overlay) } }
+    for i in 0..a.screens.len() {
+        if a.screens[i].shot is .Some(p) { drop_picture(p) }
+        a.screens[i].shot = .None
+    }
+    Mac.flush(Mac.transaction_class())
+    if !a.quiet { Mac.use_cursor(Mac.arrow(Mac.cursor_class())) }
+}
+
+priv fn send_off(mut a: App, p: Picture, screen: u64, area: core.Area, window: bool, released: u64) needs { Mac, std.Unsafe } {
+    let scale = a.screens[screen].scale.to_u64()
+    let small = if a.prefs.preview { core.PREVIEW_W.to_u64() * scale } else { 0 }
+    let reach = if window && a.prefs.shadow { 32 * scale } else { 0 }
+    let _ = start_job(p, Spot { x: area.x, y: area.y, w: area.w, h: area.h }, window, reach, scale, a.prefs.copy, small, a.mail, a.board, a.hand, released)
+    a.jobs += 1
+}
+
+/// The mouse button came up over a selection.
+pub fn finish_pick(mut a: App, released: u64) needs { Mac, std.Unsafe, objc.BlockRuntime } {
+    let .Some(area) = a.pick.area else { return }
+    let screen = a.pick.screen
+    if a.pick.windows {
+        let id = a.pick.window
+        end_pick(mut a)
+        if take_window(id, a.screens[screen].scale) is .Ok(p) { send_off(mut a, p, screen, area, true, released) }
+        return
+    }
+    let .Some(p) = a.screens[screen].shot else { a.pick.released = released; return }
+    a.screens[screen].shot = .None
+    a.last = .Some((screen, area))
+    // The clipboard first, then everything that can be seen.
+    send_off(mut a, p, screen, area, false, released)
+    end_pick(mut a)
+}
+
+priv fn shoot_now(mut a: App, wanted: u64) needs { Mac, std.Unsafe, objc.BlockRuntime } {
+    if a.picking || !allowed(mut a) { return }
+    let (under, _x, _y) = pointer(a)
+    let screen = if wanted == 2 { match a.last { .Some(l) => l.0, .None => { begin_pick(mut a, false); return } } } else { under }
+    if screen >= a.screens.len() { return }
+    a.wanted = wanted
+    a.asked = std.perf.now_ns()
+    if a.screens[screen].ready is .Some(r) { shoot(r, a.mail, screen) }
+}
+
+priv fn shot_came(mut a: App, shot: Shot) needs { Mac, std.Unsafe, objc.BlockRuntime } {
+    let got: Option<Picture> = if shot.sample == 0 { .None } else { picture_of(Obj { raw: shot.sample }) }
+    let i = shot.index
+    let .Some(p) = got else {
+        if shot.sample != 0 { Mac.release(Obj { raw: shot.sample }) }
+        if a.picking { end_pick(mut a) }
+        a.wanted = 0
+        return
+    }
+    if i < a.screens.len() && a.picking && shot.begun >= a.pick.begun && a.screens[i].shot is .None {
+        a.screens[i].shot = .Some(p)
+        at_once() { freeze(a.screens[i].overlay, p) }
+        place(mut a)
+        if a.pick.released != 0 && i == a.pick.screen { finish_pick(mut a, a.pick.released) }
+        return
+    }
+    if i < a.screens.len() && a.wanted != 0 && shot.begun >= a.asked {
+        let whole = core.Area { x: 0, y: 0, w: p.width.to_i64(), h: p.height.to_i64() }
+        let area = if a.wanted == 2 { match a.last { .Some(l) => l.1.within(whole), .None => whole } } else { whole }
+        a.wanted = 0
+        if !area.is_empty() { send_off(mut a, p, i, area, false, a.asked); return }
+    }
+    drop_picture(p)
+}
+
+/// The PNG is on the clipboard. Saves and shows it as the settings say.
+priv fn job_done(mut a: App, job: u64) needs { Mac, std.Unsafe } {
+    let j = end_job(job, a.hand)
+    a.jobs -= 1
+    a.finished = .Some(j)
+    if j.data == 0 { return }
+    let png = Obj { raw: j.data }
+    let saved: str = ""
+    if a.prefs.save && !a.quiet { if save_picture(png, a.prefs, a.prefs.folder) is .Some(path) { saved = path } }
+    if a.prefs.preview && j.small != 0 && a.screens.len() > 0 {
+        drop_previews(mut a)
+        let (at, _x, _y) = pointer(a)
+        let p = open_preview(a.panel_class, png, Obj { raw: j.small }, a.screens[at].free, a.screens[at].scale, a.quiet)
+        p.path = saved
+        a.previews.push(move p)
+        return
+    }
+    if j.small != 0 { Mac.release(Obj { raw: j.small }) }
+    Mac.release(png)
+}
+
+pub fn drop_previews(mut a: App) needs { Mac } { while a.previews.len() > 0 { let p = a.previews.pop() catch { std.NotFound {} => { return } }; close_preview(move p) } }
+
+pub fn drop_settings(mut a: App) needs { Mac, std.Unsafe } {
+    while a.settings.len() > 0 {
+        let s = a.settings.pop() catch { std.NotFound {} => { return } }
+        read_name(s, mut a.prefs)
+        close_settings(move s)
+        take_keys(mut a)
+    }
+}
+
+pub fn act_on(mut a: App, what: u64) needs { Mac, std.Unsafe, objc.BlockRuntime } {
+    if what >= CONTROLS {
+        let i = what - CONTROLS
+        if a.settings.len() == 0 { return }
+        if i <= core.SET_AGAIN {
+            // The old shortcuts rest while a new one is typed, or they would start a capture.
+            drop_keys(mut a)
+            a.settings[0].recording = .Some(i)
+            Mac.set_title(a.settings[0].controls[i], ns("…"))
+        } else { change_setting(a.settings[0], i, mut a.prefs) }
+        return
+    }
+    match what {
+        0 => begin_pick(mut a, false)
+        1 => begin_pick(mut a, true)
+        2 => shoot_now(mut a, 1)
+        3 => shoot_now(mut a, 2)
+        4 => { a.timer = std.perf.now_ns() + 3_000_000_000 }
+        5 => {
+            if a.settings.len() == 0 { a.settings.push(open_settings(a.prefs, a.hand, a.quiet)) } else { Mac.show_key(a.settings[0].window, 0) }
+            Mac.activate(a.app, true)
+        }
+        _ => Mac.quit(a.app, 0)
+    }
+}
+
+/// The next key becomes a shortcut. Escape keeps the old one, Delete leaves it empty.
+priv fn record(mut a: App, i: u64, e: Obj) needs { Mac, std.Unsafe } {
+    let code = Mac.key_code(e)
+    let mods = Mac.flags_now(e) & MODIFIERS
+    let label = text_of(Mac.upper(Mac.key_text(e)))
+    if code == 51 { a.prefs.keys[i] = Keys { set: false, code: 0, mods: 0, label: "" } }
+    else if code != 53 {
+        // A letter alone would take that letter away from every app.
+        if mods & (COMMAND | CONTROL | OPTION) == 0 || label.is_empty() || label.contains(" ") { return }
+        a.prefs.keys[i] = Keys { set: true, code: code.to_u32(), mods, label }
+    }
+    keep_keys(i, a.prefs.keys[i])
+    a.settings[0].recording = .None
+    Mac.set_title(a.settings[0].controls[i], ns(a.prefs.keys[i].text()))
+    take_keys(mut a)
+}
+
+priv fn pick_key(mut a: App, e: Obj) needs { Mac, std.Unsafe, objc.BlockRuntime } {
+    let code = Mac.key_code(e)
+    let step: f64 = if a.pick.flags & ~a.pick.stale & SHIFT != 0 { 10.0 } else { 1.0 }
+    let way: Option<core.Way> = match code {
+        0 | 123 => .Some(.Left)
+        2 | 124 => .Some(.Right)
+        1 | 125 => .Some(.Down)
+        13 | 126 => .Some(.Up)
+        _ => .None
+    }
+    if way is .Some(w) {
+        let by = core.Point { x: 0, y: 0 }.moved(w, 1)
+        let limit = a.screens[a.pick.screen].shape
+        let x = a.pick.x + by.x.to_f64() * step
+        let y = a.pick.y + by.y.to_f64() * step
+        if x >= 0.0 && y >= 0.0 && x < limit.w.to_f64() && y < limit.h.to_f64() { put_pointer(mut a, x, y) }
+        place(mut a)
+        return
+    }
+    if Mac.is_repeat(e) { return }
+    match code {
+        53 => end_pick(mut a)
+        37 => { a.pick.lens = !a.pick.lens; place(mut a) }
+        36 => {
+            if !a.pick.windows { a.pick.area = .Some(a.screens[a.pick.screen].shape.area()) }
+            finish_pick(mut a, std.perf.now_ns())
+        }
+        49 => {
+            if a.pick.from is .Some(_) { a.pick.moving = true; return }
+            a.pick.windows = !a.pick.windows
+            if a.pick.windows { a.found = windows_now() }
+            place(mut a)
+        }
+        // Ten times larger, with the pixel under the pointer staying where it is.
+        6 => {
+            a.pick.sight = Sight { ox: a.pick.x * 0.9, oy: a.pick.y * 0.9, zoom: 10.0 }
+            place(mut a)
+        }
+        _ => {}
+    }
+}
+
+/// One event while the screen is frozen.
+priv fn pick_event(mut a: App, kind: u64, e: Obj) needs { Mac, std.Unsafe, objc.BlockRuntime } {
+    match kind {
+        1 => { a.pick.from = .Some(a.pick.at); place(mut a) }
+        2 => {
+            // A click without dragging chooses a window, or nothing.
+            let small = if a.pick.area is .Some(r) { r.w < 3 && r.h < 3 } else { true }
+            if !a.pick.windows && small { a.pick.from = .None; place(mut a) } else { finish_pick(mut a, std.perf.now_ns()) }
+        }
+        3 => end_pick(mut a)
+        5 | 6 | 8 => {
+            let (screen, x, y) = pointer(a)
+            if screen != a.pick.screen {
+                // A selection stays on its screen.
+                if a.pick.from is .Some(_) { return }
+                a.pick.screen = screen
+                a.pick.sight = WHOLE
+                if !a.quiet { Mac.show_key(a.screens[screen].overlay.panel, 0) }
+            } else if a.pick.flags & ~a.pick.stale & COMMAND != 0 {
+                let nx = a.pick.x + (x - a.pick.x) / 4.0
+                let ny = a.pick.y + (y - a.pick.y) / 4.0
+                put_pointer(mut a, nx, ny)
+                place(mut a)
+                return
+            }
+            a.pick.x = x
+            a.pick.y = y
+            place(mut a)
+            if !a.quiet { Mac.use_cursor(Mac.crosshair(Mac.cursor_class())) }
+        }
+        10 => pick_key(mut a, e)
+        11 => {
+            if Mac.key_code(e) == 49 { a.pick.moving = false }
+            if Mac.key_code(e) == 6 && a.pick.sight.zoom > 1.0 {
+                let p = a.pick.at
+                a.pick.sight = WHOLE
+                put_pointer(mut a, p.x.to_f64() + 0.5, p.y.to_f64() + 0.5)
+                place(mut a)
+            }
+        }
+        12 => {
+            a.pick.flags = Mac.flags_now(e) & MODIFIERS
+            a.pick.stale = a.pick.stale & a.pick.flags
+            place(mut a)
+        }
+        _ => {}
+    }
+}
+
+pub fn read_notes(mut a: App) needs { Mac, std.Unsafe, objc.BlockRuntime } {
+    while pop(a.mail) is .Some(n) {
+        match n.kind {
+            1 => act_on(mut a, n.value - 1)
+            2 => act_on(mut a, n.value)
+            3 => { if a.picking { end_pick(mut a) }; build_screens(mut a) }
+            4 => {
+                let shot = std.ffi.Ptr.from_raw<Shot>(n.value).read()
+                Mac.free(n.value)
+                shot_came(mut a, shot)
+            }
+            _ => job_done(mut a, n.value)
+        }
+    }
+}
+
+/// Like `turn`, but events go only to the windows, never to the selection.
+pub fn settle_notes(mut a: App, until: u64) needs { Mac, std.Unsafe, objc.BlockRuntime } {
+    let pool = Mac.pool_push()
+    defer Mac.pool_pop(pool)
+    let now = std.perf.now_ns()
+    let date = Mac.soon(Mac.date_class(), if until > now { (until - now).to_f64() / 1000000000.0 } else { 0.0 })
+    if Mac.next_event(a.app, std.u64.MAX, date, ns("kCFRunLoopDefaultMode"), true) is .Some(e) { Mac.dispatch(a.app, e) }
+    read_notes(mut a)
+}
+
+/// Handles at most one event and every note. Sleeps until something happens or `until` is reached.
+pub fn turn(mut a: App, until: u64) needs { Mac, std.Unsafe, objc.BlockRuntime } {
+    let pool = Mac.pool_push()
+    defer Mac.pool_pop(pool)
+    let wake = until
+    if a.timer != 0 && (wake == 0 || a.timer < wake) { wake = a.timer }
+    if a.previews.len() > 0 && !a.previews[0].hover && !a.quiet && (wake == 0 || a.previews[0].until < wake) { wake = a.previews[0].until }
+    let now = std.perf.now_ns()
+    let date = if wake == 0 { Mac.never(Mac.date_class()) } else { Mac.soon(Mac.date_class(), if wake > now { (wake - now).to_f64() / 1000000000.0 } else { 0.0 }) }
+    if Mac.next_event(a.app, std.u64.MAX, date, ns("kCFRunLoopDefaultMode"), true) is .Some(e) {
+        let kind = Mac.kind(e)
+        let from = Mac.event_window(e)
+        let recording: Option<u64> = if a.settings.len() > 0 { a.settings[0].recording } else { .None }
+        if a.picking && (kind <= 3 || kind == 5 || kind == 6 || (kind >= 8 && kind <= 12)) {
+            pick_event(mut a, kind, e)
+        } else if recording is .Some(i) && kind == 10 {
+            record(mut a, i, e)
+        } else if a.previews.len() > 0 && from == a.previews[0].panel.raw && (kind == 1 || kind == 2 || kind == 6 || kind == 8 || kind == 9) {
+            match preview_event(mut a.previews[0], e, a.prefs, a.hand) {
+                .Save => {
+                    if save_picture(a.previews[0].png, a.prefs, a.prefs.folder) is .Some(_) { drop_previews(mut a) }
+                }
+                .Close => drop_previews(mut a)
+                .Nothing => {}
+            }
+        } else { Mac.dispatch(a.app, e) }
+    }
+    read_notes(mut a)
+    let after = std.perf.now_ns()
+    if a.timer != 0 && after >= a.timer { a.timer = 0; shoot_now(mut a, 1) }
+    if a.previews.len() > 0 && !a.quiet && !a.previews[0].hover && after >= a.previews[0].until { drop_previews(mut a) }
+    if a.settings.len() > 0 && !a.quiet && !Mac.is_visible(a.settings[0].window) { drop_settings(mut a) }
+}

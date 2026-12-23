@@ -1,0 +1,95 @@
+/// What macOS calls back leaves a note here, and the event loop reads it. Only the main thread writes
+/// and reads notes, so callbacks from other threads go through the main queue first.
+namespace clottr
+
+@repr(C) @derive(Copy)
+pub struct Note { kind: u64, value: u64 }
+
+pub const HOTKEY: u64 = 1
+pub const ACT: u64 = 2
+pub const SCREENS: u64 = 3
+pub const SHOT: u64 = 4
+pub const PACKED: u64 = 5
+const NOTES: u64 = 64
+
+pub fn new_mail() -> u64 needs { Mac } { Mac.calloc(2 + 2 * NOTES, 8) }
+
+/// Adds a note and wakes the event loop. The oldest is lost when 64 wait, which takes a stuck loop.
+pub fn push(mail: u64, kind: u64, value: u64) needs { Mac, std.Unsafe } {
+    let ends = std.ffi.MutPtr.from_raw<u64>(mail)
+    let tail = ends.read_at(1)
+    std.ffi.MutPtr.from_raw<Note>(mail + 16).write_at(tail % NOTES, Note { kind, value })
+    ends.write_at(1, tail + 1)
+    let wake = Mac.own_event(Mac.event_class(), 15, Spot2 { x: 0.0, y: 0.0 }, 0, 0.0, 0, 0, 0, 0, 0)
+    Mac.post(Mac.app(Mac.app_class()), wake, false)
+}
+
+pub fn pop(mail: u64) -> Option<Note> needs { Mac, std.Unsafe } {
+    let ends = std.ffi.MutPtr.from_raw<u64>(mail)
+    let head = ends.read()
+    if head == ends.read_at(1) { return .None }
+    ends.write(head + 1)
+    .Some(std.ffi.Ptr.from_raw<Note>(mail + 16).read_at(head % NOTES))
+}
+
+priv fn field(o: Obj, name: std.ffi.CStr) -> u64 needs { Mac } {
+    let v: u64 = 0
+    let _ = Mac.get_field(o, name, mut v)
+    v
+}
+
+@c_fn("clottr_act")
+pub fn act(this: Obj, _cmd: Obj, sender: Obj) {
+    provide { std.Unsafe, Mac } { push(field(this, c"mail"), ACT, Mac.tag(sender).to_u64()) }
+}
+
+@c_fn("clottr_screens")
+pub fn screens_changed(this: Obj, _cmd: Obj, _note: Obj) {
+    provide { std.Unsafe, Mac } { push(field(this, c"mail"), SCREENS, 0) }
+}
+
+@c_fn("clottr_yes")
+pub fn yes(_this: Obj, _cmd: Obj) -> bool { true }
+
+/// Dragging the preview out copies.
+@c_fn("clottr_drag_kind")
+pub fn drag_kind(_this: Obj, _cmd: Obj, _session: Obj, _where: i64) -> u64 { 1 }
+
+/// Another app pastes a kind that was promised and isn't there yet.
+@c_fn("clottr_provide")
+pub fn provide_kind(this: Obj, _cmd: Obj, board: Obj, kind: Obj) {
+    provide { std.Unsafe, Mac } {
+        let png = ns("public.png")
+        let job = field(this, c"job")
+        let data: u64 = if job != 0 {
+            wait_for(job)
+        } else if Mac.data_for(board, png) is .Some(d) { d.raw } else { 0 }
+        if data == 0 { return }
+        if text_of(kind) == "public.png" { let _ = Mac.set_data(board, Obj { raw: data }, png); return }
+        if Mac.bitmap(Mac.bitmap_class(), Obj { raw: data }) is .Some(b) { let _ = Mac.set_data(board, Mac.tiff(b), kind) }
+    }
+}
+
+/// The one object that buttons, menus, the clipboard and notifications talk to.
+pub fn make_hand(mail: u64) -> Obj needs { Mac } {
+    if Mac.keep_strip().is_null() || Mac.keep_png().is_null() || Mac.keep_window().is_null() || Mac.keep_snap().is_null() { return Obj { raw: 0 } }
+    let cls = Mac.class_pair(Mac.object_class(), c"ClottrHand", 0)
+    let _ = Mac.class_field(cls, c"mail", 8, 3, c"Q")
+    let _ = Mac.class_field(cls, c"job", 8, 3, c"Q")
+    let _ = Mac.class_method(cls, Mac.sel(c"act:"), Mac.on_act().raw(), c"v@:@")
+    let _ = Mac.class_method(cls, Mac.sel(c"screens:"), Mac.on_screens().raw(), c"v@:@")
+    let _ = Mac.class_method(cls, Mac.sel(c"pasteboard:provideDataForType:"), Mac.on_provide().raw(), c"v@:@@")
+    let _ = Mac.class_method(cls, Mac.sel(c"draggingSession:sourceOperationMaskForDraggingContext:"), Mac.on_drag_kind().raw(), c"Q@:@q")
+    Mac.class_ready(cls)
+    let hand = Mac.new(cls)
+    let _ = Mac.set_field(hand, c"mail", mail)
+    hand
+}
+
+/// Borderless panels refuse keys unless their class says otherwise.
+pub fn make_panel_class() -> Obj needs { Mac } {
+    let cls = Mac.class_pair(Mac.panel_class(), c"ClottrPanel", 0)
+    let _ = Mac.class_method(cls, Mac.sel(c"canBecomeKeyWindow"), Mac.on_yes().raw(), c"B@:")
+    Mac.class_ready(cls)
+    cls
+}

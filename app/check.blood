@@ -1,0 +1,243 @@
+/// What `clottr --test` and its siblings do. The limits here are promises: breaking one fails the test.
+namespace clottr
+
+const MOST_MEMORY: u64 = 25_000_000
+/// Processor time in three seconds of waiting.
+const MOST_WAITING: u64 = 1_000_000
+
+priv fn say(ok: bool, text: str) -> u64 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("${if ok { "ok  " } else { "FAIL" }}  $text")
+    if ok { 0 } else { 1 }
+}
+priv fn tell(text: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("      $text") }
+
+/// Nanoseconds as milliseconds with two digits.
+priv fn ms(ns: u64) -> str {
+    let hundredths = ns / 10_000
+    let rest = hundredths % 100
+    "${hundredths / 100}.${if rest < 10 { "0" } else { "" }}$rest ms"
+}
+
+priv fn spread(mut times: Vec<u64>) -> str {
+    times.sort()
+    "middle ${ms(times[times.len() / 2])}, best ${ms(times[0])}, worst ${ms(times[times.len() - 1])}"
+}
+
+/// Memory as Activity Monitor counts it, processor time in ns, and how often the process woke up.
+priv fn usage() -> (u64, u64, u64) needs { Mac } {
+    let words: Vec<u64> = Vec.filled(64, 0)
+    let _ = Mac.usage(Mac.pid(), 4, mut words)
+    // Times come in ticks of a 24 MHz clock.
+    (words[9], (words[2] + words[3]) * 125 / 3, words[4] + words[5])
+}
+
+/// A made-up screen in shared memory, so that everything after the capture runs without permission.
+priv fn made_up(w: u64, h: u64) -> Option<Picture> needs { Mac, std.Unsafe } {
+    let how = Mac.autorelease(Mac.new(Mac.dictionary_class()))
+    Mac.put(how, Mac.autorelease(Mac.new(Mac.dictionary_class())), Mac.key_shared().read())
+    let out: u64 = 0
+    if Mac.new_pixels(0, w, h, BGRA, how, mut out) != 0 { return .None }
+    let image = Obj { raw: out }
+    let .Some(surface) = Mac.surface_of(image) else { return .None }
+    let row = Mac.row_bytes(surface)
+    let _ = Mac.lock(surface, 0, 0)
+    let px = std.ffi.MutPtr.from_raw<u32>(Mac.base(surface))
+    for y in 0..h { for x in 0..w {
+        let ink = (x / 6 + (y / 18) * 7) % 5 < 2 && y % 18 < 11
+        px.write_at(y * (row / 4) + x, if ink { 0xffd0_d0d4 } else { (0xff00_0000 | (x * 60 / w << 16) | (y * 60 / h << 8) | 40).to_u32() })
+    } }
+    let _ = Mac.unlock(surface, 0, 0)
+    .Some(Picture { sample: image, surface, width: w, height: h, row })
+}
+
+priv fn await_job(mut a: App) -> Option<Job> needs { Mac, std.Unsafe, objc.BlockRuntime } {
+    let end = std.perf.now_ns() + 3_000_000_000
+    a.finished = .None
+    while a.finished is .None && std.perf.now_ns() < end { turn(mut a, end) }
+    a.finished
+}
+
+/// Reads the picture back from the test's own clipboard, as an app that pastes would.
+priv fn pasted(a: App, w: u64, h: u64) -> bool needs { Mac, std.Unsafe } {
+    let .Some(png) = Mac.data_for(a.board, ns("public.png")) else { return false }
+    let (pw, ph) = png_size(png)
+    pw == w && ph == h
+}
+
+priv fn self_test() -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, objc.BlockRuntime } {
+    let failed: u64 = 0
+    let begun = std.perf.now_ns()
+    let board = Mac.private_board(Mac.board_class())
+    defer Mac.end_board(board)
+    let a = start(true, board)
+    failed += say(a.screens.len() > 0, "started in ${ms(std.perf.now_ns() - begun)}, overlays for ${a.screens.len()} displays built and hidden")
+    failed += say(a.hotkeys.len() > 0, "${a.prefs.keys[0].text()} registered")
+
+    let sent = pretend(1)
+    let arrived = match pop(a.mail) { .Some(n) => n.kind == HOTKEY && n.value == 1, .None => false }
+    failed += say(sent == 0 && arrived, "a pressed shortcut arrives")
+
+    // Waiting comes first, before anything else can leave memory behind.
+    let settle = std.perf.now_ns() + 500_000_000
+    while std.perf.now_ns() < settle { turn(mut a, settle) }
+    let (memory, used, woken) = usage()
+    let rest = std.perf.now_ns() + 3_000_000_000
+    while std.perf.now_ns() < rest { turn(mut a, rest) }
+    let (_m, used_after, woken_after) = usage()
+    failed += say(memory <= MOST_MEMORY, "waiting takes ${memory / 100_000 / 10}.${memory / 100_000 % 10} MB, at most ${MOST_MEMORY / 1_000_000}")
+    failed += say(used_after - used <= MOST_WAITING, "3 s of waiting took ${(used_after - used) / 1000} us of processor time, at most ${MOST_WAITING / 1000}, and ${woken_after - woken} wake-ups")
+
+    let whole_w = a.screens[0].shape.w
+    let whole_h = a.screens[0].shape.h
+    let whole = core.Area { x: 0, y: 0, w: whole_w.to_i64(), h: whole_h.to_i64() }
+    let claims: Vec<u64> = []
+    let readies: Vec<u64> = []
+    let small: Vec<u64> = []
+    let good = true
+    a.prefs.copy = true
+    a.prefs.preview = false
+    for i in 0u64..30 {
+        let .Some(p) = made_up(whole_w, whole_h) else { return failed + say(false, "picture in shared memory") }
+        let area = if i < 15 { whole } else { core.Area { x: 200, y: 200, w: 1200, h: 800 } }
+        send_off(mut a, p, 0, area, false, std.perf.now_ns())
+        // Every third time, paste before the PNG can be ready.
+        if i % 3 == 2 { good = good && pasted(a, area.w.to_u64(), area.h.to_u64()) }
+        let .Some(j) = await_job(mut a) else { return failed + say(false, "no PNG after 3 s") }
+        good = good && pasted(a, area.w.to_u64(), area.h.to_u64())
+        if i % 3 == 2 { continue }
+        claims.push(j.claimed - j.released)
+        if i < 15 { readies.push(j.ready - j.released) } else { small.push(j.ready - j.released) }
+    }
+    failed += say(good, "30 pictures pasted back at the right size, 10 of them asked for at once")
+    failed += say(Mac.data_for(board, ns("public.tiff")) is .Some(_), "the same picture as TIFF")
+    tell("mouse up until the clipboard is ours: ${spread(mut claims)}")
+    tell("mouse up until 1200x800 is ready to paste: ${spread(mut small)}")
+    tell("mouse up until ${whole_w}x$whole_h is ready to paste: ${spread(mut readies)}")
+
+    // Something copied meanwhile stays.
+    if made_up(whole_w, whole_h) is .Some(p) {
+        send_off(mut a, p, 0, whole, false, std.perf.now_ns())
+        let _ = Mac.clear_board(board)
+        let _ = await_job(mut a)
+        failed += say(Mac.data_for(board, ns("public.png")) is .None, "a newer copy is left alone")
+    }
+
+    // Overlay, preview and settings with everything in them, still hidden.
+    if made_up(whole_w, whole_h) is .Some(p) {
+        let from = std.perf.now_ns()
+        a.pick = NO_PICK
+        a.pick.from = .Some(core.Point { x: 300, y: 200 })
+        a.pick.x = 1500.0
+        a.pick.y = 900.0
+        a.screens[0].shot = .Some(p)
+        at_once() { freeze(a.screens[0].overlay, p) }
+        place(mut a)
+        Mac.flush(Mac.transaction_class())
+        failed += say(a.pick.area == .Some(core.Area { x: 300, y: 200, w: 1201, h: 701 }), "selection laid out in ${ms(std.perf.now_ns() - from)}")
+        a.prefs.preview = true
+        finish_pick(mut a, std.perf.now_ns())
+        let _ = await_job(mut a)
+        failed += say(a.previews.len() == 1, "preview built and hidden")
+        a.settings.push(open_settings(a.prefs, a.hand, true))
+        failed += say(a.settings[0].controls.len() == core.SET_LOGIN + 1 && !Mac.is_visible(a.settings[0].window), "settings built and hidden")
+        drop_previews(mut a)
+        drop_settings(mut a)
+        a.prefs.preview = false
+    }
+
+    if Mac.may_capture() {
+        let hidden = a.screens[0].ready is .Some(r) && r.hides_own
+        failed += say(hidden, "own windows left out of pictures")
+        let shots: Vec<u64> = []
+        for _i in 0..15 {
+            let from = std.perf.now_ns()
+            begin_pick(mut a, false)
+            let end = from + 3_000_000_000
+            let at = a.pick.screen
+            while a.picking && a.screens[at].shot is .None && std.perf.now_ns() < end { turn(mut a, end) }
+            if !a.picking || a.screens[at].shot is .None { failed += say(false, "no picture of the screen"); break }
+            shots.push(std.perf.now_ns() - from)
+            end_pick(mut a)
+        }
+        if shots.len() > 0 { tell("shortcut until the frozen picture is in place: ${spread(mut shots)}") }
+        a.found = windows_now()
+        if a.found.len() > 0 {
+            let from = std.perf.now_ns()
+            match take_window(a.found[0].id, a.screens[0].scale) {
+                .Ok(p) => {
+                    send_off(mut a, p, 0, core.Area { x: 0, y: 0, w: 1, h: 1 }, true, from)
+                    let _ = await_job(mut a)
+                    tell("click until a window is ready to paste: ${ms(std.perf.now_ns() - from)}")
+                }
+                .Err(e) => { failed += say(false, "window: $e") }
+            }
+        }
+    } else { std.sys.Stdio.eprintln("skip  no screen recording permission here, so the real screen was not captured") }
+
+    let end = std.perf.now_ns() + 1_000_000_000
+    while std.perf.now_ns() < end { turn(mut a, end) }
+    let (left, _u, _w) = usage()
+    failed += say(left <= MOST_MEMORY, "after all pictures ${left / 100_000 / 10}.${left / 100_000 % 10} MB are left, at most ${MOST_MEMORY / 1_000_000}")
+    drop_keys(mut a)
+    failed
+}
+
+/// Photographs the screen with clottr's windows on it.
+priv fn photograph(a: App, path: str) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, objc.BlockRuntime } {
+    let content = match ask_content() { .Ok(c) => c, .Err(e) => { return say(false, "photograph: $e") } }
+    defer Mac.release(content)
+    let .Some(r) = prepare(content, a.screens[0].id, false) else { return say(false, "photograph: no display") }
+    defer drop_ready(r)
+    let p = match take(r) { .Ok(p) => p, .Err(e) => { return say(false, "photograph: $e") } }
+    defer drop_picture(p)
+    let png = pack(p.surface, Spot { x: 0, y: 0, w: p.width.to_i64(), h: p.height.to_i64() }, false, 0, 2)
+    let ok = Mac.write_file(Obj { raw: png }, ns(path), true)
+    Mac.release(Obj { raw: png })
+    say(ok, "photographed to $path")
+}
+
+/// Shows the real windows for about three seconds and photographs them. Clicks go through the overlay.
+priv fn show() -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, objc.BlockRuntime } {
+    if !Mac.may_capture() { return say(false, "screen recording permission is missing") }
+    let board = Mac.private_board(Mac.board_class())
+    defer Mac.end_board(board)
+    let a = start(true, board)
+    let failed: u64 = 0
+    begin_pick(mut a, false)
+    let o = a.screens[0].overlay
+    Mac.ignore_mouse(o.panel, true)
+    let end = std.perf.now_ns() + 700_000_000
+    a.pick.screen = 0
+    a.pick.from = .Some(core.Point { x: 700, y: 500 })
+    a.pick.x = 1700.0
+    a.pick.y = 1100.0
+    place(mut a)
+    Mac.show(o.panel)
+    // Notes only: real mouse events would move the selection.
+    while std.perf.now_ns() < end { settle_notes(mut a, end) }
+    failed += photograph(a, "/tmp/clottr-frozen.png")
+    a.prefs.preview = true
+    a.pick.area = .Some(core.Area { x: 700, y: 500, w: 1001, h: 601 })
+    finish_pick(mut a, std.perf.now_ns())
+    let _ = await_job(mut a)
+    a.settings.push(open_settings(a.prefs, a.hand, true))
+    Mac.show(a.settings[0].window)
+    if a.previews.len() > 0 { Mac.show(a.previews[0].panel) }
+    let later = std.perf.now_ns() + 700_000_000
+    while std.perf.now_ns() < later { settle_notes(mut a, later) }
+    failed += photograph(a, "/tmp/clottr-windows.png")
+    drop_previews(mut a)
+    drop_settings(mut a)
+    drop_keys(mut a)
+    failed
+}
+
+pub fn check(mode: str) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, objc.BlockRuntime } {
+    match mode {
+        "--test" => self_test()
+        "--show" => show()
+        "--permission" => say(Mac.may_capture(), "screen recording permission")
+        "--ask" => say(Mac.ask_capture(), "screen recording permission, after asking")
+        _ => say(false, "use --test, --show, --permission or --ask")
+    }
+}

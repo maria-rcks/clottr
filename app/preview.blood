@@ -1,0 +1,115 @@
+/// The small picture in the corner after a capture. It leaves by itself, stays while the mouse is on it,
+/// and can be dragged into another app.
+namespace clottr
+
+pub struct Preview {
+    panel: Obj, view: Obj, place: core.Preview, shade: Obj, buttons: [Obj; 2], small: Obj
+    /// The PNG, for saving and dragging.
+    png: Obj
+    path: str, until: u64, hover: bool, pressed: bool, dragged: bool
+}
+
+/// A white sign on nothing.
+priv fn sign(name: str) -> Option<Obj> needs { Mac } {
+    let .Some(image) = Mac.symbol(Mac.image_class(), ns(name), ns("")) else { return .None }
+    let colors = Mac.autorelease(Mac.new(Mac.array_class()))
+    Mac.add(colors, Mac.white(Mac.color_class()))
+    .Some(Mac.styled(image, Mac.symbol_colors(Mac.symbol_style_class(), colors)))
+}
+
+priv fn as_rect(a: core.Area) -> Rect { Rect { x: a.x.to_f64(), y: a.y.to_f64(), w: a.w.to_f64(), h: a.h.to_f64() } }
+
+/// Takes over `png` and `small`. `free` is the part of the screen without menu bar and Dock, `scale` its pixels per point.
+pub fn open_preview(cls: Obj, png: Obj, small: Obj, free: Rect, scale: f64, quiet: bool) -> Preview needs { Mac, std.Unsafe } {
+    let (w, h) = png_size(png)
+    let place = core.preview((w.to_f64() / scale).to_i64(), (h.to_f64() / scale).to_i64(), core.Area { x: 0, y: 0, w: free.w.to_i64(), h: free.h.to_i64() })
+    let a = place.panel
+    let (panel, root) = new_panel(cls, Rect { x: free.x + a.x.to_f64(), y: free.y + free.h - a.bottom().to_f64(), w: a.w.to_f64(), h: a.h.to_f64() }, 25)
+    Mac.set_has_shadow(panel, true)
+    let whole = Rect { x: 0.0, y: 0.0, w: a.w.to_f64(), h: a.h.to_f64() }
+    Mac.set_layer_color(root, color(core.GROUND, 1.0))
+    Mac.set_radius(root, 9.0)
+    Mac.set_clip(root, true)
+    let picture = new_layer(root)
+    Mac.set_frame(picture, as_rect(place.picture))
+    Mac.set_contents(picture, small)
+    let shade = new_layer(root)
+    Mac.set_frame(shade, whole)
+    Mac.set_layer_color(shade, color(0, 0.45))
+    Mac.set_hidden(shade, true)
+    let buttons = [new_layer(shade), new_layer(shade)]
+    let names = ["arrow.down.to.line", "xmark"]
+    for i in 0u64..2 {
+        let b = core.preview_button(place, i.to_i64())
+        Mac.set_frame(buttons[i], as_rect(b))
+        Mac.set_layer_color(buttons[i], color(core.GROUND, 0.95))
+        Mac.set_radius(buttons[i], b.w.to_f64() / 2.0)
+        let face = new_layer(buttons[i])
+        Mac.set_frame(face, Rect { x: 6.0, y: 6.0, w: b.w.to_f64() - 12.0, h: b.h.to_f64() - 12.0 })
+        Mac.set_gravity(face, ns("resizeAspect"))
+        Mac.set_contents_scale(face, scale)
+        if sign(names[i]) is .Some(s) { Mac.set_contents(face, s) }
+    }
+    if !quiet { Mac.show(panel) }
+    Preview {
+        panel, view: Mac.content_view(panel), place, shade, buttons, small, png,
+        path: "", until: std.perf.now_ns() + core.PREVIEW_SECONDS * 1_000_000_000, hover: false, pressed: false, dragged: false,
+    }
+}
+
+pub fn close_preview(move p: Preview) needs { Mac } {
+    Mac.close(p.panel)
+    Mac.release(p.panel)
+    Mac.release(p.small)
+    Mac.release(p.png)
+}
+
+pub enum Wish { Nothing, Save, Close }
+
+priv fn button_at(p: Preview, e: Obj) -> Option<i64> needs { Mac } {
+    let spot = Mac.event_place(e)
+    let at = core.Point { x: spot.x.to_i64(), y: p.place.panel.h - spot.y.to_i64() }
+    for i in 0i64..2 { if core.preview_button(p.place, i).has(at) { return .Some(i) } }
+    .None
+}
+
+/// Starts dragging the file at `path`, with the small picture under the pointer.
+priv fn drag_out(p: Preview, e: Obj, path: str, hand: Obj) needs { Mac } {
+    let item = Mac.autorelease(Mac.init_drag(Mac.alloc(Mac.drag_class()), Mac.file_url(Mac.url_class(), ns(path))))
+    let a = p.place.picture
+    let image = Mac.autorelease(Mac.init_cg_image(Mac.alloc(Mac.image_class()), p.small, Spot2 { x: a.w.to_f64(), y: a.h.to_f64() }))
+    Mac.set_drag_frame(item, Rect { x: a.x.to_f64(), y: (p.place.panel.h - a.bottom()).to_f64(), w: a.w.to_f64(), h: a.h.to_f64() }, image)
+    let items = Mac.autorelease(Mac.new(Mac.array_class()))
+    Mac.add(items, item)
+    let _ = Mac.begin_drag(p.view, items, e, hand)
+}
+
+/// One event over the preview.
+pub fn preview_event(mut p: Preview, e: Obj, prefs: Prefs, hand: Obj) -> Wish needs { Mac, std.Unsafe } {
+    match Mac.kind(e) {
+        8 => { p.hover = true; at_once() { Mac.set_hidden(p.shade, false) } }
+        9 => {
+            p.hover = false
+            p.until = std.perf.now_ns() + core.PREVIEW_SECONDS * 1_000_000_000
+            at_once() { Mac.set_hidden(p.shade, true) }
+        }
+        1 => { p.pressed = true; p.dragged = false }
+        6 => if p.pressed && !p.dragged && button_at(p, e) is .None {
+            p.dragged = true
+            // Other apps read the file after the drop, so it is one that stays.
+            if p.path.is_empty() {
+                let folder = "${text_of(Mac.temp_folder())}clottr"
+                if save_picture(p.png, prefs, folder) is .Some(path) { p.path = path }
+            }
+            if !p.path.is_empty() { drag_out(p, e, p.path, hand) }
+        }
+        2 => {
+            let on = button_at(p, e)
+            let click = p.pressed && !p.dragged
+            p.pressed = false
+            if click && on is .Some(i) { return if i == 0 { .Save } else { .Close } }
+        }
+        _ => {}
+    }
+    .Nothing
+}

@@ -1,0 +1,52 @@
+/// Saving pictures.
+namespace clottr
+
+priv fn moment() -> core.Moment needs { Mac } {
+    let t = Tm { second: 0, minute: 0, hour: 0, day: 1, month: 0, year: 70, weekday: 0, yearday: 0, summer: 0, pad: 0, offset: 0, zone: 0 }
+    let _ = Mac.local_time(Mac.seconds_now(0), mut t)
+    core.Moment { year: (t.year + 1900).to_u64(), month: (t.month + 1).to_u64(), day: t.day.to_u64(), hour: t.hour.to_u64(), minute: t.minute.to_u64(), second: t.second.to_u64() }
+}
+
+/// Width and height as the PNG says.
+pub fn png_size(png: Obj) -> (u64, u64) needs { Mac, std.Unsafe } {
+    if Mac.length(png) < 24 { return (0, 0) }
+    let p = std.ffi.Ptr.from_raw<u8>(Mac.bytes(png))
+    let w: u64 = 0
+    let h: u64 = 0
+    for i in 0u64..4 { w = w << 8 | p.read_at(16 + i).to_u64(); h = h << 8 | p.read_at(20 + i).to_u64() }
+    (w, h)
+}
+
+/// The PNG again as `kind`, at most `most` pixels long.
+priv fn converted(png: Obj, most: u64, kind: str) -> Option<Obj> needs { Mac, std.Unsafe } {
+    let .Some(image) = shrunk(png, most) else { return .None }
+    defer Mac.release(image)
+    let data = Mac.autorelease(Mac.new(Mac.data_class()))
+    let .Some(to) = Mac.data_writer(data, ns(kind), 1, 0) else { return .None }
+    defer Mac.release(to)
+    let how = Mac.autorelease(Mac.new(Mac.dictionary_class()))
+    Mac.put(how, Mac.real_number(Mac.number_class(), 0.9), Mac.key_quality().read())
+    Mac.add_image_with(to, image, how)
+    if Mac.finish(to) { .Some(data) } else { .None }
+}
+
+/// Writes the picture into `folder` under a name that is still free, and returns where.
+pub fn save_picture(png: Obj, prefs: Prefs, folder: str) -> Option<str> needs { Mac, std.Unsafe } {
+    let (w, h) = png_size(png)
+    // Text and flat areas pack well as PNG. What doesn't is a photograph.
+    let photo = Mac.length(png) > w * h * 6 / 5
+    let jpeg = prefs.format == 1 || (prefs.format == 2 && photo)
+    let long = std.num.max<u64>(w, h)
+    let data = if !jpeg && !prefs.half { png } else {
+        match converted(png, if prefs.half { std.num.max<u64>(1, long / 2) } else { long }, if jpeg { "public.jpeg" } else { "public.png" }) { .Some(d) => d, .None => { return .None } }
+    }
+    let files = Mac.files(Mac.files_class())
+    let _ = Mac.make_folder(files, ns(folder), true, 0, 0)
+    let name = core.file_name(prefs.name, moment(), w, h, "")
+    for n in 1u64..1000 {
+        let path = "$folder/${core.numbered(name, n, if jpeg { "jpg" } else { "png" })}"
+        if Mac.exists(files, ns(path)) { continue }
+        return if Mac.write_file(data, ns(path), true) { .Some(path) } else { .None }
+    }
+    .None
+}

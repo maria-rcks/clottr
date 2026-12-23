@@ -1,0 +1,117 @@
+/// The settings window: Apple's own controls at the places `core.settings()` gives.
+namespace clottr
+
+pub const CONTROLS: u64 = 100
+
+pub struct Settings { window: Obj, controls: Vec<Obj>, recording: Option<u64> }
+
+priv fn on(b: bool) -> i64 { if b { 1 } else { 0 } }
+
+pub fn login_is_on() -> bool needs { Mac } { Mac.service_status(Mac.own_service(Mac.service_class())) == 1 }
+
+priv fn folder_name(path: str) -> str {
+    let parts = path.split("/")
+    if parts.len() == 0 { path.clone() } else { parts[parts.len() - 1].clone() }
+}
+
+pub fn open_settings(prefs: Prefs, hand: Obj, quiet: bool) -> Settings needs { Mac } {
+    let h = core.settings_height()
+    let window = Mac.init_window(Mac.alloc(Mac.window_class()), Rect { x: 0.0, y: 0.0, w: core.SETTINGS_W.to_f64(), h: h.to_f64() }, 1 | 2, 2, false)
+    Mac.set_released(window, false)
+    Mac.set_title(window, ns("clottr"))
+    Mac.set_appearance(window, Mac.appearance(Mac.appearance_class(), ns("NSAppearanceNameDarkAqua")))
+    let view = Mac.content_view(window)
+    let act = Mac.sel(c"act:")
+    let controls: Vec<Obj> = []
+    let i: u64 = 0
+    for line in core.settings() {
+        let b = line.box
+        let place = Rect { x: b.x.to_f64(), y: (h - b.bottom()).to_f64(), w: b.w.to_f64(), h: b.h.to_f64() }
+        if !line.label.is_empty() {
+            let name = Mac.label(Mac.field_class(), ns(line.label))
+            Mac.set_text_align(name, 2)
+            Mac.set_frame(name, Rect { x: 16.0, y: place.y + (place.h - 17.0) / 2.0, w: (core.LABEL_W + 4).to_f64(), h: 17.0 })
+            Mac.add_view(view, name)
+        }
+        let c = match line.control {
+            .Keys => Mac.push_button(Mac.button_class(), ns(prefs.keys[i].text()), hand, act)
+            .Folder => Mac.push_button(Mac.button_class(), ns(folder_name(prefs.folder)), hand, act)
+            .Text => {
+                let f = Mac.field(Mac.field_class(), ns(prefs.name))
+                Mac.set_target(f, hand)
+                Mac.set_action(f, act)
+                f
+            }
+            .Choice => {
+                let p = Mac.autorelease(Mac.init_choice(Mac.alloc(Mac.choice_class()), place, false))
+                for name in ["PNG", "JPEG", "Automatic"] { Mac.add_choice(p, ns(name)) }
+                Mac.choose(p, prefs.format)
+                Mac.set_target(p, hand)
+                Mac.set_action(p, act)
+                p
+            }
+            .Check => {
+                let k = Mac.check_box(Mac.button_class(), ns(line.text), hand, act)
+                let state = match i {
+                    4 => prefs.copy
+                    5 => prefs.preview
+                    6 => prefs.save
+                    10 => prefs.half
+                    11 => prefs.shadow
+                    _ => login_is_on()
+                }
+                Mac.set_state(k, on(state))
+                k
+            }
+        }
+        Mac.set_frame(c, place)
+        Mac.set_tag(c, (CONTROLS + i).to_i64())
+        Mac.add_view(view, c)
+        controls.push(c)
+        i += 1
+    }
+    Mac.place_middle(window)
+    if !quiet { Mac.show_key(window, 0) }
+    Settings { window, controls, recording: .None }
+}
+
+/// Takes the name from its field, which reports only when Return is pressed.
+pub fn read_name(s: Settings, mut prefs: Prefs) needs { Mac, std.Unsafe } {
+    let name = text_of(Mac.string_value(s.controls[core.SET_NAME]))
+    if name.trim().is_empty() || name == prefs.name { return }
+    keep("name", name)
+    prefs.name = name
+}
+
+pub fn close_settings(move s: Settings) needs { Mac } { Mac.close(s.window); Mac.release(s.window) }
+
+/// A control was used. Shortcuts are left to the app.
+pub fn change_setting(s: Settings, i: u64, mut prefs: Prefs) needs { Mac, std.Unsafe } {
+    let c = s.controls[i]
+    if i == core.SET_COPY { prefs.copy = Mac.state(c) == 1; keep_switch("copy", prefs.copy) }
+    if i == core.SET_PREVIEW { prefs.preview = Mac.state(c) == 1; keep_switch("preview", prefs.preview) }
+    if i == core.SET_SAVE { prefs.save = Mac.state(c) == 1; keep_switch("save", prefs.save) }
+    if i == core.SET_HALF { prefs.half = Mac.state(c) == 1; keep_switch("half", prefs.half) }
+    if i == core.SET_SHADOW { prefs.shadow = Mac.state(c) == 1; keep_switch("shadow", prefs.shadow) }
+    if i == core.SET_FORMAT { prefs.format = Mac.chosen(c); keep("format", "${prefs.format}") }
+    if i == core.SET_NAME { read_name(s, mut prefs) }
+    if i == core.SET_LOGIN {
+        let service = Mac.own_service(Mac.service_class())
+        let _ = if Mac.state(c) == 1 { Mac.login_on(service, 0) } else { Mac.login_off(service, 0) }
+        // macOS has the last word.
+        Mac.set_state(c, on(login_is_on()))
+    }
+    if i == core.SET_FOLDER {
+        let panel = Mac.open_panel(Mac.open_class())
+        Mac.choose_files(panel, false)
+        Mac.choose_folders(panel, true)
+        Mac.create_folders(panel, true)
+        if Mac.run_modal(panel) == 1 {
+            if Mac.url_of(panel) is .Some(u) {
+                prefs.folder = text_of(Mac.path(u))
+                keep("folder", prefs.folder)
+                Mac.set_title(c, ns(folder_name(prefs.folder)))
+            }
+        }
+    }
+}

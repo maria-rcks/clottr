@@ -1,5 +1,5 @@
 /// The frozen screen: one panel per display, built before it is needed and shown by ordering it front.
-/// The window server scales and dims the picture, so clottr draws nothing itself.
+/// The window server scales, dims and cuts the picture, so clottr draws nothing itself.
 namespace clottr
 
 const BORDERLESS_QUIET: u64 = 128
@@ -7,53 +7,144 @@ const ABOVE_ALL: i64 = 1000
 /// On every space, still, left out of window switching, and over full-screen apps.
 const EVERYWHERE: u64 = 1 | 16 | 64 | 256
 
+/// All layers count points from the upper left corner of the screen.
 @derive(Copy)
-pub struct Overlay { panel: Obj, picture: Obj, shades: [Obj; 4], edge: Obj, w: f64, h: f64 }
+pub struct Overlay {
+    panel: Obj, picture: Obj, shades: [Obj; 4], edge: Obj, tag: Obj, words: Obj,
+    lens: Obj, lens_picture: Obj, w: f64, h: f64, scale: f64,
+}
 
-pub fn build_overlay(frame: Rect) -> Overlay needs { Mac } {
-    let panel = Mac.init_window(Mac.alloc(Mac.panel_class()), frame, BORDERLESS_QUIET, 2, false)
-    Mac.set_level(panel, ABOVE_ALL)
+/// Which part of the picture fills the screen: pixel `ox`, `oy` is in the corner, enlarged `zoom` times.
+@derive(Copy)
+pub struct Sight { ox: f64, oy: f64, zoom: f64 }
+
+pub const WHOLE: Sight = Sight { ox: 0.0, oy: 0.0, zoom: 1.0 }
+
+pub fn color(c: u32, a: f64) -> Obj needs { Mac } {
+    Mac.rgba(((c >> 16) & 255).to_f64() / 255.0, ((c >> 8) & 255).to_f64() / 255.0, (c & 255).to_f64() / 255.0, a)
+}
+
+pub fn new_layer(parent: Obj) -> Obj needs { Mac } {
+    let l = Mac.new(Mac.layer_class())
+    Mac.add_layer(parent, l)
+    Mac.release(l)
+    l
+}
+
+/// A borderless panel with a layer to draw on, upper left corner first.
+pub fn new_panel(cls: Obj, frame: Rect, level: i64) -> (Obj, Obj) needs { Mac } {
+    let panel = Mac.init_window(Mac.alloc(cls), frame, BORDERLESS_QUIET, 2, false)
+    Mac.set_level(panel, level)
     Mac.set_opaque(panel, false)
     Mac.set_has_shadow(panel, false)
+    Mac.set_released(panel, false)
     Mac.set_window_color(panel, Mac.clear(Mac.color_class()))
     Mac.set_behavior(panel, EVERYWHERE)
     Mac.set_animation(panel, 2)
     let view = Mac.content_view(panel)
     Mac.set_wants_layer(view, true)
-    let picture = Mac.new(Mac.layer_class())
-    Mac.set_frame(picture, Rect { x: 0.0, y: 0.0, w: frame.w, h: frame.h })
-    Mac.add_layer(Mac.layer(view), picture)
-    let shades = [Mac.new(Mac.layer_class()), Mac.new(Mac.layer_class()), Mac.new(Mac.layer_class()), Mac.new(Mac.layer_class())]
-    for shade in shades {
-        Mac.set_layer_color(shade, Mac.rgba(0.0, 0.0, 0.0, 0.45))
-        Mac.add_layer(Mac.layer(view), shade)
-    }
-    let edge = Mac.new(Mac.layer_class())
-    Mac.set_border_color(edge, Mac.rgba(229.0 / 255.0, 23.0 / 255.0, 50.0 / 255.0, 1.0))
-    Mac.set_border_width(edge, 1.0)
-    Mac.add_layer(Mac.layer(view), edge)
-    Overlay { panel, picture, shades, edge, w: frame.w, h: frame.h }
+    let root = new_layer(Mac.layer(view))
+    Mac.set_flipped(root, true)
+    Mac.set_frame(root, Rect { x: 0.0, y: 0.0, w: frame.w, h: frame.h })
+    // Entering, leaving and moving, whichever app is active.
+    let area = Mac.init_tracking(Mac.alloc(Mac.tracking_class()), Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, 0x1 | 0x2 | 0x80 | 0x200, view, 0)
+    Mac.add_tracking(view, area)
+    Mac.release(area)
+    (panel, root)
 }
 
-/// Dims everything but `r`, in points from the lower left corner.
-pub fn select(o: Overlay, r: Rect) needs { Mac } {
-    let t = Mac.transaction_class()
-    Mac.begin(t)
-    Mac.no_animations(t, true)
-    Mac.set_frame(o.shades[0], Rect { x: 0.0, y: 0.0, w: o.w, h: r.y })
-    Mac.set_frame(o.shades[1], Rect { x: 0.0, y: r.y + r.h, w: o.w, h: o.h - r.y - r.h })
-    Mac.set_frame(o.shades[2], Rect { x: 0.0, y: r.y, w: r.x, h: r.h })
-    Mac.set_frame(o.shades[3], Rect { x: r.x + r.w, y: r.y, w: o.w - r.x - r.w, h: r.h })
-    Mac.set_frame(o.edge, Rect { x: r.x - 1.0, y: r.y - 1.0, w: r.w + 2.0, h: r.h + 2.0 })
-    Mac.commit(t)
+pub fn build_overlay(cls: Obj, frame: Rect, scale: f64) -> Overlay needs { Mac } {
+    let (panel, root) = new_panel(cls, frame, ABOVE_ALL)
+    Mac.set_moves(panel, true)
+    let picture = new_layer(root)
+    Mac.set_enlarge(picture, ns("nearest"))
+    let shades = [new_layer(root), new_layer(root), new_layer(root), new_layer(root)]
+    for shade in shades { Mac.set_layer_color(shade, color(0, 1.0)) }
+    let edge = new_layer(root)
+    Mac.set_border_color(edge, color(core.ACCENT, 1.0))
+    Mac.set_border_width(edge, 1.0)
+    let tag = new_layer(root)
+    Mac.set_layer_color(tag, color(core.GROUND, 0.92))
+    Mac.set_radius(tag, 6.0)
+    let words = Mac.new(Mac.text_class())
+    Mac.add_layer(tag, words)
+    Mac.release(words)
+    Mac.set_contents_scale(words, scale)
+    Mac.set_font(words, Mac.digits(Mac.font_class(), 12.0, 0.0))
+    Mac.set_font_size(words, 12.0)
+    Mac.set_ink(words, color(core.INK, 1.0))
+    Mac.set_align(words, ns("center"))
+    let size = core.LENS.to_f64()
+    let lens = new_layer(root)
+    Mac.set_clip(lens, true)
+    Mac.set_radius(lens, 10.0)
+    Mac.set_border_color(lens, color(core.GROUND, 1.0))
+    Mac.set_border_width(lens, 1.5)
+    Mac.set_layer_color(lens, color(core.GROUND, 1.0))
+    let lens_picture = new_layer(lens)
+    Mac.set_enlarge(lens_picture, ns("nearest"))
+    let cell = size / core.LENS_PIXELS.to_f64()
+    let middle = new_layer(lens)
+    Mac.set_frame(middle, Rect { x: (size - cell) / 2.0, y: (size - cell) / 2.0, w: cell, h: cell })
+    Mac.set_border_color(middle, color(core.ACCENT, 1.0))
+    Mac.set_border_width(middle, 1.5)
+    Overlay { panel, picture, shades, edge, tag, words, lens, lens_picture, w: frame.w, h: frame.h, scale }
 }
+
+pub fn drop_overlay(o: Overlay) needs { Mac } { Mac.close(o.panel); Mac.release(o.panel) }
 
 /// Puts a picture into the panel, whether it is on screen or not.
 pub fn freeze(o: Overlay, p: Picture) needs { Mac } {
-    let t = Mac.transaction_class()
-    Mac.begin(t)
-    Mac.no_animations(t, true)
     Mac.set_contents(o.picture, p.surface)
-    Mac.commit(t)
-    Mac.flush(t)
+    Mac.set_contents(o.lens_picture, p.surface)
+}
+
+/// Lets go of the picture and hides the panel.
+pub fn thaw(o: Overlay) needs { Mac } {
+    Mac.hide(o.panel, 0)
+    Mac.clear_contents(o.picture, 0)
+    Mac.clear_contents(o.lens_picture, 0)
+}
+
+priv fn cut(v: f64, most: f64) -> f64 { if v < 0.0 { 0.0 } else if v > most { most } else { v } }
+
+/// Draws selection `a` (in pixels), its size, and the lens around pixel `p`.
+pub fn arrange(o: Overlay, s: Sight, a: Option<core.Area>, p: core.Point, lens: bool, frozen: bool) needs { Mac } {
+    let k = s.zoom / o.scale
+    let limit = core.Area { x: 0, y: 0, w: o.w.to_i64(), h: o.h.to_i64() }
+    Mac.set_frame(o.picture, Rect { x: -s.ox * k, y: -s.oy * k, w: o.w * s.zoom, h: o.h * s.zoom })
+    let r = match a {
+        .Some(a) => Rect { x: (a.x.to_f64() - s.ox) * k, y: (a.y.to_f64() - s.oy) * k, w: a.w.to_f64() * k, h: a.h.to_f64() * k }
+        .None => Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    }
+    let dim = if a is .Some(_) { core.DIM.to_f32() / 100.0 } else { 0.15 }
+    for shade in o.shades { Mac.set_opacity(shade, dim) }
+    let top = cut(r.y, o.h)
+    let end = cut(r.y + r.h, o.h)
+    let left = cut(r.x, o.w)
+    let right = cut(r.x + r.w, o.w)
+    Mac.set_frame(o.shades[0], Rect { x: 0.0, y: 0.0, w: o.w, h: top })
+    Mac.set_frame(o.shades[1], Rect { x: 0.0, y: end, w: o.w, h: o.h - end })
+    Mac.set_frame(o.shades[2], Rect { x: 0.0, y: top, w: left, h: end - top })
+    Mac.set_frame(o.shades[3], Rect { x: right, y: top, w: o.w - right, h: end - top })
+    Mac.set_hidden(o.edge, a is .None)
+    Mac.set_hidden(o.tag, a is .None)
+    if a is .Some(sel) {
+        Mac.set_frame(o.edge, Rect { x: r.x - 1.0, y: r.y - 1.0, w: r.w + 2.0, h: r.h + 2.0 })
+        let label = core.size_text(sel.w, sel.h)
+        let shown = core.Area { x: r.x.to_i64(), y: r.y.to_i64(), w: r.w.to_i64(), h: r.h.to_i64() }
+        let t = core.tag_place(shown, core.tag_width(label), core.TAG_H, core.TAG_GAP, limit)
+        Mac.set_frame(o.tag, Rect { x: t.x.to_f64(), y: t.y.to_f64(), w: t.w.to_f64(), h: t.h.to_f64() })
+        Mac.set_frame(o.words, Rect { x: 0.0, y: 3.0, w: t.w.to_f64(), h: 16.0 })
+        Mac.set_text(o.words, ns(label))
+    }
+    Mac.set_hidden(o.lens, !lens || !frozen)
+    if lens && frozen {
+        let on = core.Point { x: ((p.x.to_f64() + 0.5 - s.ox) * k).to_i64(), y: ((p.y.to_f64() + 0.5 - s.oy) * k).to_i64() }
+        let l = core.beside(on, core.LENS, core.LENS, core.LENS_GAP, limit)
+        Mac.set_frame(o.lens, Rect { x: l.x.to_f64(), y: l.y.to_f64(), w: l.w.to_f64(), h: l.h.to_f64() })
+        let cell = core.LENS.to_f64() / core.LENS_PIXELS.to_f64()
+        let half = ((core.LENS_PIXELS - 1) / 2).to_f64()
+        Mac.set_frame(o.lens_picture, Rect { x: (half - p.x.to_f64()) * cell, y: (half - p.y.to_f64()) * cell, w: o.w * o.scale * cell, h: o.h * o.scale * cell })
+    }
 }

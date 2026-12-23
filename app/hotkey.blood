@@ -2,17 +2,10 @@
 /// the keys, and needs no permission.
 namespace clottr
 
-pub const CMD: u32 = 0x100
-pub const SHIFT: u32 = 0x200
-pub const KEY_S: u32 = 1
 const SIGNATURE: u32 = 0x636c_7472
 const KEYBOARD: u32 = 0x6b65_7962
 const DIRECT_OBJECT: u32 = 0x2d2d_2d2d
 const HOTKEY_ID: u32 = 0x686b_6964
-
-/// What the handler leaves for the event loop.
-@repr(C) @derive(Copy)
-pub struct Pressed { id: u32, count: u32, at: u64 }
 
 @c_fn("clottr_on_hotkey")
 pub fn on_hotkey(_next: Obj, event: Obj, data: u64) -> i32 {
@@ -20,13 +13,12 @@ pub fn on_hotkey(_next: Obj, event: Obj, data: u64) -> i32 {
         let id = HotKeyId { signature: 0, id: 0 }
         let status = Mac.event_param(event, DIRECT_OBJECT, HOTKEY_ID, 0, 8, 0, mut id)
         if status != 0 || id.signature != SIGNATURE { return -9874 }
-        let box = std.ffi.MutPtr.from_raw<Pressed>(data)
-        box.write(Pressed { id: id.id, count: box.read().count + 1, at: std.perf.now_ns() })
+        push(data, HOTKEY, id.id.to_u64())
         0
     }
 }
 
-/// Sends every shortcut press to the `Pressed` at `data`.
+/// Leaves a note in `data` for every shortcut pressed.
 pub fn listen(data: u64) -> i32 needs { Mac } {
     let handler: u64 = 0
     Mac.add_handler(Mac.app_target(), Mac.on_hotkey(), 1, [EventType { class: KEYBOARD, kind: 5 }], data, mut handler)

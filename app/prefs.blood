@@ -1,0 +1,59 @@
+/// The settings, kept in macOS's own store for clottr.
+namespace clottr
+
+/// A shortcut. `code` is the key's place on the keyboard, `label` what is written on it.
+pub struct Keys { set: bool, code: u32, mods: u64, label: str }
+
+pub const SHIFT: u64 = 1 << 17
+pub const CONTROL: u64 = 1 << 18
+pub const OPTION: u64 = 1 << 19
+pub const COMMAND: u64 = 1 << 20
+pub const MODIFIERS: u64 = SHIFT | CONTROL | OPTION | COMMAND
+
+pub struct Prefs {
+    /// For area, window, screen and the same area again.
+    keys: Vec<Keys>
+    copy: bool, preview: bool, save: bool, half: bool, shadow: bool
+    /// 0 PNG, 1 JPEG, 2 whichever suits the picture.
+    format: i64
+    folder: str, name: str
+}
+
+/// Carbon counts modifiers differently.
+pub fn Keys.carbon(k: Keys) -> u32 {
+    (if k.mods & COMMAND != 0 { 0x100u32 } else { 0u32 }) | (if k.mods & SHIFT != 0 { 0x200u32 } else { 0u32 })
+        | (if k.mods & OPTION != 0 { 0x800u32 } else { 0u32 }) | (if k.mods & CONTROL != 0 { 0x1000u32 } else { 0u32 })
+}
+
+pub fn Keys.text(k: Keys) -> str {
+    if !k.set { return "None" }
+    "${if k.mods & CONTROL != 0 { "⌃" } else { "" }}${if k.mods & OPTION != 0 { "⌥" } else { "" }}${if k.mods & SHIFT != 0 { "⇧" } else { "" }}${if k.mods & COMMAND != 0 { "⌘" } else { "" }}${k.label}"
+}
+
+priv fn read(key: str, otherwise: str) -> str needs { Mac, std.Unsafe } {
+    match Mac.saved_text(Mac.defaults(Mac.defaults_class()), ns(key)) { .Some(s) => text_of(s), .None => otherwise.clone() }
+}
+
+pub fn keep(key: str, value: str) needs { Mac } { Mac.save_text(Mac.defaults(Mac.defaults_class()), ns(value), ns(key)) }
+pub fn keep_switch(key: str, on: bool) needs { Mac } { keep(key, if on { "1" } else { "0" }) }
+
+priv fn read_keys(i: u64) -> Keys needs { Mac, std.Unsafe } {
+    let parts = read("keys$i", if i == 0 { "1 ${COMMAND | SHIFT} S" } else { "" }).split(" ")
+    if parts.len() != 3 { return Keys { set: false, code: 0, mods: 0, label: "" } }
+    Keys { set: true, code: (std.num.parse_u64(parts[0]) ?? 0).to_u32(), mods: std.num.parse_u64(parts[1]) ?? 0, label: parts[2].clone() }
+}
+
+pub fn keep_keys(i: u64, k: Keys) needs { Mac } { keep("keys$i", if k.set { "${k.code} ${k.mods} ${k.label}" } else { "-" }) }
+
+pub fn load_prefs() -> Prefs needs { Mac, std.Unsafe } {
+    // Pictures is the one usual folder that macOS lets apps write to without asking.
+    let pictures = Mac.folders(19, 1, true)
+    let folder = if Mac.count(pictures) > 0 { text_of(Mac.at(pictures, 0)) } else { "/tmp" }
+    Prefs {
+        keys: [read_keys(0), read_keys(1), read_keys(2), read_keys(3)],
+        copy: read("copy", "1") == "1", preview: read("preview", "1") == "1", save: read("save", "0") == "1",
+        half: read("half", "0") == "1", shadow: read("shadow", "1") == "1",
+        format: if read("format", "0") == "1" { 1 } else if read("format", "0") == "2" { 2 } else { 0 },
+        folder: read("folder", folder), name: read("name", core.DEFAULT_PATTERN),
+    }
+}
