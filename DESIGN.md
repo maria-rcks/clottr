@@ -21,16 +21,16 @@ One hidden panel per display, its layers and the capture settings exist from the
 1. **Shortcut.** Carbon's `RegisterEventHotKey` hands the keys to clottr and not to the app in front, where Cmd+Shift+S often means "Save as". It needs no permission.
 2. **Frozen screen.** ScreenCaptureKit draws the display into shared memory. That memory becomes the content of a layer without a copy, and the panel comes to the front. The panel takes keys without making clottr the active app, so the app in front stays as it was.
 3. **Selecting.** Dimming, frame, sizes and magnifier are layers over the same memory. Moving the mouse moves layers, and the window server draws.
-4. **Mouse up.** The chosen part is copied out of shared memory. The clipboard is claimed at once, with a promise for PNG and TIFF, and other threads make the PNG and hand it over. The encoder is our own: it cuts the picture into strips and packs them on every core. macOS brings the threads. The buffers lie in a mapping of their own that goes back to macOS with the job, because blocks of this size left holes in malloc's regions that stayed with clottr. An app that pastes earlier waits only for the rest of that work.
+4. **Mouse up.** The chosen part is copied out of shared memory. The clipboard is claimed at once, with a promise for PNG and TIFF, and other threads make the PNG and hand it over. The encoder is our own: it cuts the picture into strips and packs them on every core. macOS brings the threads. Pixels never lie in malloc, whose regions kept the holes that blocks of this size leave. They are in shared memory or in mappings that go back to macOS with the job (`app/sheet.blood`). An app that pastes earlier waits only for the rest of that work.
 5. **Editor.** It opens after the clipboard is claimed, never before.
 
 After each finished change, step 4 runs again for the edited picture. Closing hands over what is still missing. If nothing changed since the last time, clottr leaves the clipboard alone, because something else may be on it by then.
 
 ## Editor
 
-`core` holds the original pixels and a list of marks, and one function paints any part of both. The screen shows it in tiles of 512 pixels, and only tiles under a change are painted again. The clipboard and files get the same function's pixels, so what you see is what gets pasted.
+`core` holds the original pixels and a list of marks, and one function paints any part of both. The original lies in shared memory that a layer shows as it is. Over it lie tiles of 512 pixels, but only where a mark reaches, and only those under a change are painted again. The clipboard and files get the same function's pixels, so what you see is what gets pasted.
 
-Undo keeps whole states: marks are only numbers, and nothing can be forgotten. After each finished change the clipboard is claimed and filled as after a capture. Closing asks nothing.
+Undo keeps whole states, but no pixels: marks are only numbers, and nothing can be forgotten. After each finished change the clipboard is claimed and filled as after a capture. Closing asks nothing.
 
 Blur and pixelate are made from one average color per square, so two texts with the same averages come out the same, and neither can be read back. Their soft edge lies outside of what they hide. The original leaves clottr only without what was hidden, and is gone when the window closes.
 
