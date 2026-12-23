@@ -22,7 +22,12 @@ priv fn mix(under: u32, over: u32, cover: u32) -> u32 { blend(under, over | 0xff
 @inline
 priv fn over(under: u32, p: u32) -> u32 {
     let a = p >> 24
-    if a == 255 { p } else { p + blend(under, 0, a + (a >> 7)) }
+    if a == 255 { return p }
+    // Channel by channel up to 255, because a pixel may claim more color than its alpha allows.
+    let q = blend(under, 0, a + (a >> 7))
+    let rb = (p & 0xff_00ff) + (q & 0xff_00ff)
+    let ag = ((p >> 8) & 0xff_00ff) + ((q >> 8) & 0xff_00ff)
+    ((rb | ((rb >> 8) & 0x1_0001) * 255) & 0xff_00ff) | ((ag | ((ag >> 8) & 0x1_0001) * 255) & 0xff_00ff) << 8
 }
 
 @inline
@@ -227,6 +232,8 @@ priv fn effect(px: [u32], s: Shape, mut out: [u32], view: Area, wide: i64, m: Ma
 
 /// Whether a square holds anything but even ground. Even very faint letters count.
 priv fn is_inked(px: [u32], s: Shape, a: Area) -> bool {
+    // Beyond the edge there is nothing.
+    if a.is_empty() { return false }
     let least: u32 = 255
     let most: u32 = 0
     for y in a.y..a.bottom() { for p in px[y.to_u64() * s.row + a.x.to_u64()..y.to_u64() * s.row + a.right().to_u64()] {
@@ -234,7 +241,7 @@ priv fn is_inked(px: [u32], s: Shape, a: Area) -> bool {
         if l < least { least = l }
         if l > most { most = l }
     } }
-    a.w > 0 && most > least + 8
+    most > least + 8
 }
 
 /// Brings the original back in squares without text, as long as none of their neighbours has any.

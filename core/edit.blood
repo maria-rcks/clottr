@@ -80,7 +80,7 @@ pub fn Edit.mark_at(e: Edit, p: Pt, slack: f32) -> Option<u64> {
 pub fn Edit.next_step(e: Edit) -> u32 {
     let last: u32 = 0
     for m in e.now.marks { if m.kind is .Step { last = m.number } }
-    last + 1
+    if last >= 9999 { 1 } else { last + 1 }
 }
 
 /// Where the screen has to be drawn again when a mark comes or goes. A spotlight reaches everything.
