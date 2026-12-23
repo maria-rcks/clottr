@@ -93,15 +93,17 @@ pub fn image_of_pixels(px: [u32], w: u64, h: u64) -> Option<Obj> needs { Mac } {
 
 /// One of clottr's signs as an image, `points` wide on a screen of `scale`. The caller owns it.
 pub fn sign(path: str, grid: f32, points: f64, scale: f64, ink: u32, solid: bool) -> Option<Obj> needs { Mac } {
-    let n = (points * scale).to_u64()
-    let l = core.drawn_sign(path, grid, n, if solid { 0.0 } else { core.SIGN_LINE })
-    let px: Vec<u32> = Vec.with_capacity(n * n)
+    inked(core.drawn_sign(path, grid, (points * scale).to_u64(), if solid { 0.0 } else { core.SIGN_LINE }), ink)
+}
+
+pub fn inked(l: core.Letters, ink: u32) -> Option<Obj> needs { Mac } {
+    let px: Vec<u32> = Vec.with_capacity(l.w * l.h)
     for c in l.cover {
         // Premultiplied, as layers want it.
         let a = c.to_u32()
         px.push(a << 24 | (((ink >> 16) & 255) * a / 255) << 16 | (((ink >> 8) & 255) * a / 255) << 8 | (ink & 255) * a / 255)
     }
-    image_of_pixels(px, n, n)
+    image_of_pixels(px, l.w, l.h)
 }
 
 /// A sign as a layer of its own.

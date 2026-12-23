@@ -170,6 +170,7 @@ priv fn settings() -> str {
         let base = b.y + b.h / 2 + 4
         if !line.label.is_empty() { out.push(text(core.LABEL_W + 20, base, 13, ink, "end", line.label)) }
         match line.control {
+            .Hidden => {}
             .Check => {
                 let on = i == core.SET_COPY || i == core.SET_PREVIEW || i == core.SET_SHADOW || i == core.SET_BREAKS
                 out.push(rect(core.Area { x: b.x, y: b.y + 3, w: 14, h: 14 }, if on { hex(core.ACCENT) } else { "#3a3a3d" }, 4, ""))

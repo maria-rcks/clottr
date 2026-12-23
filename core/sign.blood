@@ -73,8 +73,20 @@ priv fn outline(path: str) -> Outline {
 }
 
 /// The sign `path`, drawn on a grid of `grid` units, as `size` by `size` pixels. A `line` of zero fills it.
-pub fn drawn_sign(path: str, grid: f32, size: u64, line: f32) -> Letters {
-    let o = outline(path)
+pub fn drawn_sign(path: str, grid: f32, size: u64, line: f32) -> Letters { drawn_outline(outline(path), grid, size, line) }
+
+/// The drop for the menu bar, 36 by 36 pixels. It is 32 high and 24 wide in the middle, like the signs of
+/// clottr's sisters, so that they look alike side by side.
+pub fn menu_drop() -> Letters {
+    let o = outline(LOGO)
+    // On its grid of 64 the drop is 62 high. Around it the grid grows evenly.
+    let grid: f32 = 36.0 * 62.0 / 32.0
+    let around = (grid - 64.0) / 2.0
+    for i in 0..o.points.len() { o.points[i] = Pt { x: o.points[i].x + around, y: o.points[i].y + around } }
+    drawn_outline(o, grid, 36, 0.0)
+}
+
+priv fn drawn_outline(o: Outline, grid: f32, size: u64, line: f32) -> Letters {
     let k = size.to_f32() / grid
     let cover: Vec<u8> = Vec.with_capacity(size * size)
     for y in 0..size { for x in 0..size {

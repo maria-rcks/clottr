@@ -17,6 +17,7 @@ test "settings lines stay apart and inside the window" {
     assert lines.len() == SET_LOGIN + 1
     let end: i64 = 0
     for line in lines {
+        if line.control is .Hidden { continue }
         assert line.box.y >= end && line.box.right() <= SETTINGS_W - 16
         end = line.box.bottom()
     }
@@ -76,4 +77,21 @@ test "every sign draws something inside its grid" {
     let logo = drawn_sign(LOGO, 64.0, 64, 0.0)
     // The drop is full in the middle, cut out at the corner marks, and empty outside.
     assert logo.cover[41 * 64 + 32] == 255 && logo.cover[30 * 64 + 24] == 0 && logo.cover[5 * 64 + 5] == 0
+}
+
+test "the drop in the menu bar is exactly 24 by 32 pixels, in the middle of 36 by 36" {
+    let l = menu_drop()
+    assert l.w == 36 && l.h == 36
+    let left: u64 = 99
+    let right: u64 = 0
+    let top: u64 = 99
+    let bottom: u64 = 0
+    for y in 0u64..36 { for x in 0u64..36 {
+        if l.cover[y * 36 + x] == 0 { continue }
+        if x < left { left = x }
+        if x > right { right = x }
+        if y < top { top = y }
+        if y > bottom { bottom = y }
+    } }
+    assert left == 6 && right == 29 && top == 2 && bottom == 33
 }

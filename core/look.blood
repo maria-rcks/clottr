@@ -70,7 +70,10 @@ pub fn preview_button(p: Preview, i: i64) -> Area {
 }
 
 @derive(Copy, Eq, Show)
-pub enum Control { Keys, Check, Folder, Text, Choice }
+pub enum Control { Keys, Check, Folder, Text, Choice, Hidden }
+
+/// Whether clottr offers to read text. Off until it works on every Mac it was tried on.
+pub const READS: bool = false
 
 /// One line of the settings. `label` stands left of the control, `text` in it.
 @derive(Eq, Show)
@@ -107,6 +110,11 @@ pub fn settings() -> Vec<Line> {
         ("Windows", .Check, "With shadow", 14), ("Text", .Check, "Line breaks", 0), ("Login", .Check, "Open clottr", 0),
     ]
     for (label, control, text, gap) in rows {
+        // A line that isn't offered keeps its number, but takes no room.
+        if !READS && out.len() == SET_TEXT || !READS && out.len() == SET_BREAKS {
+            out.push(Line { label: "", control: .Hidden, text: "", box: Area { x: 0, y: 0, w: 0, h: 0 } })
+            continue
+        }
         y += gap
         let h: i64 = if control is .Check { 20 } else { 26 }
         let w: i64 = match control { .Keys => 110, .Choice => 110, _ => SETTINGS_W - LABEL_W - 52 }
