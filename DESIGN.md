@@ -33,13 +33,19 @@ After each finished change, step 4 runs again for the edited picture. Closing ha
 
 Undo keeps whole states, but no pixels: marks are only numbers, and nothing can be forgotten. After each finished change the clipboard is claimed and filled as after a capture. Closing asks nothing.
 
-Blur and pixelate are made from one average color per square, so two texts with the same averages come out the same, and neither can be read back. Their soft edge lies outside of what they hide. The original leaves clottr only without what was hidden, and is gone when the window closes.
+Blur and pixelate are made from one average color per square, so two texts with the same averages come out the same, and neither can be read back. Their soft edge lies outside of what they hide. The original leaves clottr only without what was hidden, and is gone when the window closes, unless earlier captures are kept.
 
 Marks snap to the edges and middles of the picture and of other marks, and a thin line shows to what.
 
 The bar has nine places. A long press or a right click brings out the relatives of a tool, and a letter reaches each directly: V C A L R O P H T N B X E S, F and G for filled shapes, M for blurring only text, D for an enlarged detail. What a detail shows is taken after blurring.
 
 Turning turns the original in memory and moves the marks along, so undo only has to turn it back.
+
+## Earlier captures
+
+Off by default, because a kept original still shows what was blurred. The settings say so next to the switch. Switched on, the last 10 captures lie in `~/Library/Application Support/clottr/earlier`, each as PNG with its marks in a file beside it, and open from the menu with every mark still editable. Switching it off deletes them at once.
+
+The marks have a format of their own with a version (`core/keep.blood`). Later versions have to read it, so its numbers never change their meaning. A broken file is refused, and the picture opens without marks.
 
 ## Reading text
 

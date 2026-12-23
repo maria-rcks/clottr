@@ -35,6 +35,8 @@ A click on the small preview opens the editor. So does a picture from the menu, 
 | ⌘H | half size |
 | ⌘0, ⌘1, ⌘+, ⌘- | full size, all of it, larger, smaller |
 
+Earlier captures are kept only if you switch that on. A kept original still shows what you blurred.
+
 clottr lives in the menu bar. It asks for one permission, screen recording, and talks to nobody.
 
 ## Build
