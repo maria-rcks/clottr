@@ -19,6 +19,19 @@ priv fn screen(w: u64, h: u64) -> Vec<u32> {
     px
 }
 
+/// The strips on every core, as the app does it on the Mac.
+priv fn fast_png(px: [u32], s: core.Shape) -> Vec<u8> needs { std.tasks.Tasks } {
+    let lines = core.png_lines(s.h)
+    let starts: Vec<u64> = []
+    for i in 0..(s.h + lines - 1) / lines { starts.push(i * lines) }
+    let strips = std.tasks.par_map_dynamic(starts, 1) { from => core.png_strip(px, s, s.area(), from, std.num.min<u64>(s.h, from + lines), false) }
+    let out = core.png_head(s.w, s.h, false, 2)
+    let sum: u32 = 1
+    for one in strips { out.push_bytes(one.chunk); sum = core.joined_sum(sum, one.sum, one.raw) }
+    out.push_bytes(core.png_tail(sum))
+    out
+}
+
 priv fn hex(c: u32) -> str {
     let out = std.bytes.Bytes.new()
     out.push_byte('#')
@@ -55,10 +68,10 @@ priv fn overlay() -> str {
     out.push(rect(core.Area { x: a.right(), y: a.y, w: 1280 - a.right(), h: a.h }, "#000", 0, dim))
     out.push("<rect x='${a.x}' y='${a.y}' width='${a.w}' height='${a.h}' fill='none' stroke='$accent' stroke-width='1'/>")
     let label = core.size_text(d.w, d.h)
-    let t = core.tag_place(a, core.tag_width(label), core.TAG_H, 8, all)
+    let t = core.tag_place(a, core.tag_width(label), core.TAG_H, core.TAG_GAP, all)
     out.push(rect(t, ground, 6, "fill-opacity='0.92'"))
     out.push(text(t.x + t.w / 2, t.y + 15, 12, hex(core.INK), "middle", label))
-    let l = core.beside(core.Point { x: to.x / 2, y: to.y / 2 }, core.LENS, core.LENS, 24, all)
+    let l = core.beside(core.Point { x: to.x / 2, y: to.y / 2 }, core.LENS, core.LENS, core.LENS_GAP, all)
     let half = (core.LENS_PIXELS - 1) / 2
     out.push("<svg x='${l.x}' y='${l.y}' width='${l.w}' height='${l.h}' viewBox='${to.x - half} ${to.y - half} ${core.LENS_PIXELS} ${core.LENS_PIXELS}'><image href='screen.png' width='2560' height='1664' style='image-rendering:optimizeSpeed'/></svg>")
     let cell = core.LENS / core.LENS_PIXELS
@@ -71,15 +84,15 @@ priv fn preview(hover: bool) -> str {
     let all = core.Area { x: 0, y: 0, w: 1280, h: 832 }
     let p = core.preview(300, 180, all)
     let out = "<image href='screen.png' width='1280' height='832'/><g transform='translate(${p.panel.x} ${p.panel.y})'>"
-    out.push(rect(core.Area { x: 0, y: 0, w: p.panel.w, h: p.panel.h }, hex(core.GROUND), 12, "stroke='#fff' stroke-opacity='0.12' stroke-width='0.5'"))
+    out.push(rect(core.Area { x: 0, y: 0, w: p.panel.w, h: p.panel.h }, hex(core.GROUND), 9, "stroke='#fff' stroke-opacity='0.12' stroke-width='0.5'"))
     out.push("<svg x='${p.picture.x}' y='${p.picture.y}' width='${p.picture.w}' height='${p.picture.h}' viewBox='900 600 600 360' preserveAspectRatio='none' overflow='hidden'><image href='screen.png' width='2560' height='1664'/></svg>")
     if hover {
-        out.push(rect(core.Area { x: 0, y: 0, w: p.panel.w, h: p.panel.h }, "#000", 12, "fill-opacity='0.45'"))
+        out.push(rect(core.Area { x: 0, y: 0, w: p.panel.w, h: p.panel.h }, "#000", 9, "fill-opacity='0.45'"))
         // Plain signs in place of SF Symbols, which only a Mac may draw.
-        let signs = ["M9,12 L14,17 L19,12 M14,17 L14,7 M8,21 L20,21", "M7,9 h5 l2,2 h7 v9 h-14 z", "M9,9 L19,19 M19,9 L9,19"]
-        for i in 0u64..3 {
+        let signs = ["M9,12 L13,16 L17,12 M13,16 L13,7 M8,19 L18,19", "M9,9 L17,17 M17,9 L9,17"]
+        for i in 0u64..2 {
             let b = core.preview_button(p, i.to_i64())
-            out.push(rect(b, hex(core.GROUND), 14, "fill-opacity='0.95'"))
+            out.push(rect(b, hex(core.GROUND), 13, "fill-opacity='0.95'"))
             out.push("<path transform='translate(${b.x} ${b.y})' d='${signs[i]}' fill='none' stroke='${hex(core.INK)}' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/>")
         }
     }
@@ -139,7 +152,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { std
         let size: u64 = 0
         for i in 0..15 {
             let from = std.perf.now_ns()
-            let file = core.png(px, s, s.area(), false, 2)
+            let file = fast_png(px, s)
             times.push(std.perf.now_ns() - from)
             size = file.len()
             if i == 0 { std.sys.Fs.write("$dir/screen.png", file)? }

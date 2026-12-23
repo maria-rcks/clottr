@@ -8,7 +8,7 @@ test "the preview keeps the picture's shape and stays on the screen" {
         assert p.picture.w <= w && p.picture.w > 0 && p.picture.h > 0
         assert Area { x: 0, y: 0, w: p.panel.w, h: p.panel.h }.within(p.panel).w >= 0
         assert p.picture.right() <= p.panel.w && p.picture.bottom() <= p.panel.h
-        assert preview_button(p, 0).x >= 0 && preview_button(p, 2).right() <= p.panel.w
+        assert preview_button(p, 0).x >= 0 && preview_button(p, 1).right() <= p.panel.w
     }
 }
 

@@ -3,5 +3,5 @@ Package {
     name: "draw"
     entry: "draw.main"
     caps: [.Fs, .Stdio, .Env, .Clock, .Scheduler]
-    deps: [Dep { name: "core", caps: [.Scheduler] }]
+    deps: [Dep { name: "core" }]
 }

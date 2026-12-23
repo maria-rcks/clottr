@@ -11,7 +11,10 @@ pub const DIM: u64 = 42
 pub const LENS: i64 = 120
 /// Screen pixels across the lens. Odd, so that one is in the middle.
 pub const LENS_PIXELS: i64 = 15
+/// From the pointer to the lens, and from the selection to its size.
+pub const LENS_GAP: i64 = 44
 pub const TAG_H: i64 = 22
+pub const TAG_GAP: i64 = 14
 
 /// `412 × 230`, in pixels of the picture.
 pub fn size_text(w: i64, h: i64) -> str { "$w × $h" }
@@ -35,25 +38,26 @@ pub fn lens_part(p: Point, s: Shape) -> (f64, f64, f64, f64) {
 @derive(Copy, Eq, Show)
 pub struct Preview { pub panel: Area, pub picture: Area }
 
-pub const PREVIEW_W: i64 = 220
-pub const PREVIEW_BUTTON: i64 = 28
+pub const PREVIEW_W: i64 = 112
+pub const PREVIEW_BUTTON: i64 = 26
+pub const PREVIEW_SECONDS: u64 = 5
 
 /// The picture is fitted into the panel and never enlarged. `w` and `h` are its size in points.
 pub fn preview(w: i64, h: i64, screen: Area) -> Preview {
-    let most_h: i64 = 160
-    let wide = PREVIEW_W - 12
+    let most_h: i64 = 96
+    let wide = PREVIEW_W - 8
     let pw = low(w, wide)
     let ph = high(1, h * pw / high(1, w))
-    if ph > most_h - 12 { ph = most_h - 12; pw = high(1, w * ph / high(1, h)) }
-    let high_enough = high(ph + 12, 72)
+    if ph > most_h - 8 { ph = most_h - 8; pw = high(1, w * ph / high(1, h)) }
+    let high_enough = high(ph + 8, 48)
     let panel = Area { x: screen.right() - PREVIEW_W - 20, y: screen.bottom() - high_enough - 20, w: PREVIEW_W, h: high_enough }
     Preview { panel, picture: Area { x: (PREVIEW_W - pw) / 2, y: (high_enough - ph) / 2, w: pw, h: ph } }
 }
 
-/// The preview's buttons, side by side in the middle: save, show in Finder, close.
+/// The preview's buttons, side by side in the middle: save and close.
 pub fn preview_button(p: Preview, i: i64) -> Area {
     let gap: i64 = 10
-    let all = 3 * PREVIEW_BUTTON + 2 * gap
+    let all = 2 * PREVIEW_BUTTON + gap
     Area { x: (p.panel.w - all) / 2 + i * (PREVIEW_BUTTON + gap), y: (p.panel.h - PREVIEW_BUTTON) / 2, w: PREVIEW_BUTTON, h: PREVIEW_BUTTON }
 }
 
@@ -86,9 +90,9 @@ pub fn settings() -> Vec<Line> {
     let out: Vec<Line> = []
     let y: i64 = 20
     let rows: [(str, Control, str, i64); 13] = [
-        ("Area", .Keys, "⇧⌘S", 0), ("Window", .Keys, "⇧⌘2", 0), ("Screen", .Keys, "⇧⌘1", 0), ("Same area", .Keys, "", 0),
+        ("Area", .Keys, "⇧⌘S", 0), ("Window", .Keys, "", 0), ("Screen", .Keys, "", 0), ("Same area", .Keys, "", 0),
         ("After capture", .Check, "Copy", 14), ("", .Check, "Show preview", 0), ("", .Check, "Save", 0),
-        ("Folder", .Folder, "Desktop", 14), ("Name", .Text, DEFAULT_PATTERN, 0), ("Format", .Choice, "PNG", 0), ("", .Check, "Half size", 0),
+        ("Folder", .Folder, "Pictures", 14), ("Name", .Text, DEFAULT_PATTERN, 0), ("Format", .Choice, "PNG", 0), ("", .Check, "Half size", 0),
         ("Windows", .Check, "With shadow", 14), ("Login", .Check, "Open clottr", 0),
     ]
     for (label, control, text, gap) in rows {
