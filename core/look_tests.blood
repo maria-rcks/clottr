@@ -37,14 +37,14 @@ test "nothing in the editor's bar touches, even in the narrowest window" {
             for j in 0..i { assert parts[i].1.within(parts[j].1).is_empty() }
         }
     }
-    assert tools().len() == 14
+    assert tools().len() == 18
     let seen: Vec<u64> = []
     for i in 0..slots().len() {
         let (panel, all) = relatives(i, editor_least())
         for (t, a) in all { assert a.within(panel) == a && !seen.contains(t); seen.push(t) }
         assert panel.right() <= editor_least()
     }
-    assert seen.len() == 14
+    assert seen.len() == 18
     let keys = tools()
     for i in 0..keys.len() { for j in 0..i { assert keys[i].key != keys[j].key } }
 }
@@ -63,7 +63,7 @@ test "zooming keeps the pixel under the pointer, and fitting shows everything" {
 
 test "every sign draws something inside its grid" {
     for t in tools() {
-        let line: f32 = if t.sign == SIGN_PIXELATE { 0.0 } else { SIGN_LINE }
+        let line: f32 = if t.solid { 0.0 } else { SIGN_LINE }
         let s = drawn_sign(t.sign, SIGN_GRID, 60, line)
         let ink: u64 = 0
         for i in 0u64..3600 {
@@ -71,7 +71,7 @@ test "every sign draws something inside its grid" {
             ink += 1
             assert i % 60 >= 10 && i % 60 < 50 && i / 60 >= 10 && i / 60 < 50
         }
-        assert ink > 60 && ink < 1000
+        assert ink > 60 && ink < 1300
     }
     let logo = drawn_sign(LOGO, 64.0, 64, 0.0)
     // The drop is full in the middle, cut out at the corner marks, and empty outside.

@@ -207,6 +207,63 @@ priv fn effect(px: [u32], s: Shape, mut out: [u32], view: Area, wide: i64, m: Ma
         .Blur => blur(px, s, mut out, view, wide, a, cell_of(m))
         _ => erase(px, s, mut out, view, wide, a)
     }
+    if m.filled && !(m.kind is .Erase) { spare_plain(px, s, mut out, view, wide, a, cell_of(m)) }
+}
+
+/// Whether a square holds anything but even ground. Even very faint letters count.
+priv fn is_inked(px: [u32], s: Shape, a: Area) -> bool {
+    let least: u32 = 255
+    let most: u32 = 0
+    for y in a.y..a.bottom() { for p in px[y.to_u64() * s.row + a.x.to_u64()..y.to_u64() * s.row + a.right().to_u64()] {
+        let l = lightness(p)
+        if l < least { least = l }
+        if l > most { most = l }
+    } }
+    a.w > 0 && most > least + 8
+}
+
+/// Brings the original back in squares without text, as long as none of their neighbours has any.
+priv fn spare_plain(px: [u32], s: Shape, mut out: [u32], view: Area, wide: i64, a: Area, cell: i64) {
+    let seen = a.within(view)
+    if seen.is_empty() { return }
+    let i0 = (seen.x - a.x) / cell - 1
+    let j0 = (seen.y - a.y) / cell - 1
+    let cols = (seen.right() - 1 - a.x) / cell + 1 - i0 + 1
+    let rows = (seen.bottom() - 1 - a.y) / cell + 1 - j0 + 1
+    let ink: Vec<bool> = []
+    for j in 0..rows { for i in 0..cols { ink.push(is_inked(px, s, Area { x: a.x + (i0 + i) * cell, y: a.y + (j0 + j) * cell, w: cell, h: cell }.within(a))) } }
+    for j in 1..rows - 1 { for i in 1..cols - 1 {
+        let near = false
+        for v in j - 1..=j + 1 { for u in i - 1..=i + 1 { if ink[(v * cols + u).to_u64()] { near = true } } }
+        if near { continue }
+        let square = Area { x: a.x + (i0 + i) * cell, y: a.y + (j0 + j) * cell, w: cell, h: cell }.within(seen)
+        for v in square.y..square.bottom() { for u in square.x..square.right() { out[((v - view.y) * wide + u - view.x).to_u64()] = px[v.to_u64() * s.row + u.to_u64()] } }
+    } }
+}
+
+/// A round piece of the picture, enlarged, with a ring around it and one around where it comes from.
+/// It is taken from the picture after blurring, so it shows nothing that was hidden.
+priv fn enlarge(px: [u32], s: Shape, marks: [Mark], mut out: [u32], view: Area, wide: i64, m: Mark) {
+    let r = m.size / ENLARGED + 2.0
+    let from = Area { x: (m.a.x - r).floor().to_i64(), y: (m.a.y - r).floor().to_i64(), w: (2.0 * r).to_i64() + 2, h: (2.0 * r).to_i64() + 2 }.within(s.area())
+    let seen = m.reach().within(view)
+    if from.is_empty() || seen.is_empty() { return }
+    let under: Vec<u32> = Vec.filled((from.w * from.h).to_u64(), 0)
+    ground_into(px, s, marks, from, mut under, from.w)
+    let line = m.size / 24.0 + 1.5
+    for v in seen.y..seen.bottom() { for u in seen.x..seen.right() {
+        let p = Pt { x: u.to_f32() + 0.5, y: v.to_f32() + 0.5 }
+        let at = ((v - view.y) * wide + u - view.x).to_u64()
+        let far = length(p.x - m.b.x, p.y - m.b.y) - m.size
+        let ring = length(p.x - m.a.x, p.y - m.a.y) - m.size / ENLARGED
+        out[at] = mix(out[at], m.color, cover_at((if ring < 0.0 { -ring } else { ring }) - line / 2.0))
+        let c = cover_at(far)
+        if c == 0 { continue }
+        let sx = std.num.clamp<i64>((m.a.x + (p.x - m.b.x) / ENLARGED).floor().to_i64(), from.x, from.right() - 1)
+        let sy = std.num.clamp<i64>((m.a.y + (p.y - m.b.y) / ENLARGED).floor().to_i64(), from.y, from.bottom() - 1)
+        let shown = under[((sy - from.y) * from.w + sx - from.x).to_u64()]
+        out[at] = mix(blend(out[at], shown, c), m.color, cover_at(-far - line) * c / 256)
+    } }
 }
 
 /// Lets an effect fade out over the pixels around it. Inside, every pixel stays fully covered, so the
@@ -219,9 +276,12 @@ priv fn soften(px: [u32], s: Shape, mut out: [u32], view: Area, wide: i64, m: Ma
             if a.has(Point { x: u, y: v }) { u = a.right(); continue }
             let near = Point { x: u, y: v }.kept_in(a)
             let far = std.num.max<i64>(if u < near.x { near.x - u } else { u - near.x }, if v < near.y { near.y - v } else { v - near.y })
-            // The nearest covered pixel, worked out by itself because it may lie outside the view.
+            // The nearest covered pixel is mostly painted already. Outside of the view it is worked out alone.
             let one: [u32; 1] = [0u32; 1]
-            effect(px, s, mut one, Area { x: near.x, y: near.y, w: 1, h: 1 }, 1, m, a)
+            if view.has(near) { one[0] = out[((near.y - view.y) * wide + near.x - view.x).to_u64()] } else {
+                one[0] = px[near.y.to_u64() * s.row + near.x.to_u64()]
+                effect(px, s, mut one, Area { x: near.x, y: near.y, w: 1, h: 1 }, 1, m, a)
+            }
             let at = ((v - view.y) * wide + u - view.x).to_u64()
             out[at] = blend(out[at], one[0], (256 * (SOFT + 1 - far) / (SOFT + 1)).to_u32())
             u += 1
@@ -249,24 +309,30 @@ pub fn painted(px: [u32], s: Shape, marks: [Mark], view: Area) -> Vec<u32> {
     out
 }
 
+/// The original with everything hidden that was hidden, but nothing drawn on it.
+priv fn ground_into(px: [u32], s: Shape, marks: [Mark], view: Area, mut out: [u32], wide: i64) {
+    for y in view.y..view.bottom() {
+        let from = y.to_u64() * s.row + view.x.to_u64()
+        let to = ((y - view.y) * wide).to_u64()
+        for i in 0..view.w.to_u64() { out[to + i] = px[from + i] }
+    }
+    for m in marks {
+        if !m.kind.is_effect() { continue }
+        let a = m.covered(s.area())
+        if a.is_empty() || m.reach().within(view).is_empty() { continue }
+        effect(px, s, mut out, view, wide, m, a)
+        soften(px, s, mut out, view, wide, m, a)
+    }
+}
+
 /// The same into memory of the caller, whose lines are `row` pixels apart.
 pub fn painted_into(px: [u32], s: Shape, marks: [Mark], view: Area, mut out: [u32], row: u64) {
     let view = view.within(s.area())
     if view.is_empty() { return }
     let wide = row.to_i64()
-    for y in view.y..view.bottom() {
-        let from = y.to_u64() * s.row + view.x.to_u64()
-        let to = (y - view.y).to_u64() * row
-        for i in 0..view.w.to_u64() { out[to + i] = px[from + i] }
-    }
+    ground_into(px, s, marks, view, mut out, wide)
     let lit = false
-    for m in marks {
-        let a = m.covered(s.area())
-        if m.kind is .Spotlight { lit = true }
-        if !m.kind.is_effect() || a.is_empty() || m.reach().within(view).is_empty() { continue }
-        effect(px, s, mut out, view, wide, m, a)
-        soften(px, s, mut out, view, wide, m, a)
-    }
+    for m in marks { if m.kind is .Spotlight { lit = true } }
     if lit {
         // Several spotlights add up. What none of them reaches gets dark, also block by block.
         let by = view.y
@@ -287,5 +353,7 @@ pub fn painted_into(px: [u32], s: Shape, marks: [Mark], view: Area, mut out: [u3
             by += BLOCK
         }
     }
-    for m in marks { if !m.kind.is_effect() && !(m.kind is .Spotlight) { draw(px, s, mut out, view, wide, m) } }
+    for m in marks { if !m.kind.is_effect() && !(m.kind is .Spotlight) {
+        if m.kind is .Detail { enlarge(px, s, marks, mut out, view, wide, m) } else { draw(px, s, mut out, view, wide, m) }
+    } }
 }

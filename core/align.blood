@@ -13,7 +13,7 @@ pub fn Edit.lines(e: Edit, skip: Option<u64>) -> Lines {
     for i in 0..e.now.marks.len() {
         let m = e.now.marks[i]
         // A freehand path has no edge that anyone would line up with.
-        if skip == .Some(i) || m.kind is .Pen | .Marker { continue }
+        if skip == .Some(i) || m.kind is .Pen | .Marker | .Detail { continue }
         l.xs.push(m.a.x)
         l.ys.push(m.a.y)
         if m.kind is .Step { continue }

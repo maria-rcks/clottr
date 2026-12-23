@@ -40,6 +40,10 @@ test "drawing in tiles gives the same pixels as drawing at once" {
     e.edit.now.marks.push(drawn(.Pixelate, pt(150.0, 100.0), pt(290.0, 210.0), 4.0))
     e.edit.now.marks.push(drawn(.Erase, pt(10.0, 150.0), pt(90.0, 200.0), 4.0))
     e.edit.now.marks.push(drawn(.Spotlight, pt(30.0, 20.0), pt(250.0, 180.0), 4.0))
+    e.edit.now.marks.push(drawn(.Detail, pt(60.0, 60.0), pt(200.0, 90.0), 50.0))
+    let text_only = drawn(.Blur, pt(180.0, 10.0), pt(280.0, 90.0), 4.0)
+    text_only.filled = true
+    e.edit.now.marks.push(move text_only)
     let whole = painted(e.px, e.edit.shape, e.edit.now.marks, e.edit.shape.area())
     for ty in 0i64..4 { for tx in 0i64..5 {
         let v = Area { x: tx * 64, y: ty * 64, w: 64, h: 64 }.within(e.edit.shape.area())
@@ -127,7 +131,7 @@ test "skipping blocks changes no pixel" {
     // The slow way: every pixel asked for by itself, which leaves nothing to skip.
     let e = plain(160, 130, 0xff60_6060)
     for (kind, ax, ay, bx, by, size) in [
-        (Kind.Circle, 5.0f32, 50.0f32, 155.0f32, 62.0f32, 3.0f32), (.Circle, 60.0, 4.0, 70.0, 126.0, 3.0), (.Circle, 20.0, 20.0, 140.0, 110.0, 6.0), (.Box, 10.0, 10.0, 150.0, 120.0, 5.0),
+        (Kind.Circle, 5.0f32, 50.0f32, 155.0f32, 62.0f32, 3.0f32), (.Detail, 40.0, 40.0, 110.0, 80.0, 30.0), (.Circle, 60.0, 4.0, 70.0, 126.0, 3.0), (.Circle, 20.0, 20.0, 140.0, 110.0, 6.0), (.Box, 10.0, 10.0, 150.0, 120.0, 5.0),
         (.Arrow, 150.0, 120.0, 12.0, 9.0, 7.0), (.Line, 3.0, 64.0, 157.0, 66.0, 1.0), (.Step, 80.0, 65.0, 80.0, 65.0, 40.0), (.Marker, 20.0, 30.0, 20.0, 30.0, 30.0), (.Spotlight, 30.0, 30.0, 130.0, 100.0, 4.0),
     ] {
         for filled in [false, true] {
@@ -205,4 +209,66 @@ test "marks line up with each other and with the picture" {
     assert pulled_to(l.ys, [42.0, 72.0, 102.0], 5.0) == (-2.0, .Some(40.0))
     assert pulled_to(l.xs, [215.0], 5.0) == (0.0, .None)
     assert pulled_to([], [1.0], 5.0) == (0.0, .None)
+}
+
+test "four quarter turns lead back to the same picture, marks included" {
+    let e = plain(90, 60, 0xffff_ffff)
+    for i in 0u64..e.px.len() { e.px[i] = 0xff00_0000 | (i * 7919 % 16777216).to_u32() }
+    let arrow = drawn(.Arrow, pt(10.0, 12.0), pt(70.0, 40.0), 5.0)
+    arrow.bend = pt(6.0, -9.0)
+    e.edit.now.marks.push(move arrow)
+    e.edit.now.crop = Area { x: 5, y: 6, w: 70, h: 40 }
+    let first = e.finished()
+    let px = e.px.clone()
+    for k in 1u64..=4 {
+        let s = e.edit.shape
+        let out: Vec<u32> = Vec.filled(s.w * s.h, 0)
+        turned_into(px, s, mut out, s.h)
+        px = move out
+        e.edit.remember()
+        e.edit.turn()
+        let f = e.edit.finished(px)
+        if k == 1 {
+            assert f.shape == Shape { w: 40, h: 70, row: 40 }
+            // What was at the upper left is now at the upper right.
+            assert f.px[39] == first.px[0]
+        }
+        if k == 4 { assert f.shape == first.shape && f.px == first.px }
+    }
+    assert e.edit.undo() && e.edit.shape == Shape { w: 60, h: 90, row: 60 } && e.edit.now.turns == 3
+    assert e.edit.undo() && e.edit.shape.w == 90
+}
+
+test "blurring only text spares even ground and hides faint letters too" {
+    let e = plain(200, 120, 0xffff_ffff)
+    // A picture frame of nothing, strong letters on the left and very faint ones below.
+    for y in 20u64..30 { for x in 20u64..60 { if x % 4 < 2 { e.px[y * 200 + x] = 0xff00_0000 } } }
+    for y in 80u64..90 { for x in 20u64..60 { if x % 4 < 2 { e.px[y * 200 + x] = 0xfff2_f2f2 } } }
+    let m = drawn(.Pixelate, pt(4.0, 4.0), pt(196.0, 116.0), 4.0)
+    m.filled = true
+    e.edit.now.marks.push(move m)
+    let f = e.finished()
+    for x in 21u64..58 { assert at(f, x, 25) != 0 && at(f, x, 25) != 0xffffff && at(f, x, 85) != 0xf2f2f2 }
+    for y in 10u64..110 { for x in 100u64..190 { assert at(f, x, y) == 0xffffff } }
+}
+
+test "an enlarged detail shows the picture, but nothing that was blurred" {
+    let e = plain(200, 100, 0xffff_ffff)
+    for y in 40u64..60 { for x in 40u64..60 { e.px[y * 200 + x] = 0xff00_8000 } }
+    e.edit.now.marks.push(drawn(.Detail, pt(50.0, 50.0), pt(140.0, 50.0), 40.0))
+    let f = e.finished()
+    // Twice as large: 15 pixels beside the middle is still green, which 15 pixels away in the original is not.
+    assert at(f, 140, 50) == 0x008000 && at(f, 155, 50) == 0x008000 && at(f, 163, 50) == 0xffffff
+    for y in 40u64..60 { for x in 40u64..60 { e.px[y * 200 + x] = if (x + y) % 2 == 0 { 0xff00_0000 } else { 0xffff_ffff } } }
+    e.edit.now.marks.push(drawn(.Pixelate, pt(38.0, 38.0), pt(62.0, 62.0), 4.0))
+    let g = e.finished()
+    for x in 125u64..155 { let c = at(g, x, 50) & 255; assert c > 40 && c < 250 }
+}
+
+test "recognized text comes in reading order" {
+    let words: Vec<Word> = [
+        Word { text: "world", x: 0.5, y: 0.11, w: 0.2, h: 0.05 }, Word { text: "below", x: 0.1, y: 0.3, w: 0.2, h: 0.05 }, Word { text: "Hello", x: 0.1, y: 0.1, w: 0.2, h: 0.05 },
+    ]
+    assert in_order(words, true) == "Hello world\nbelow" && in_order(words, false) == "Hello world below" && in_order([], true) == ""
+    assert short_note("Hello world\nbelow", 40) == "Hello world …" && short_note("abcdef", 3) == "abc…" && short_note(" äöü ", 3) == "äöü"
 }

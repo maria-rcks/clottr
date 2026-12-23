@@ -51,6 +51,30 @@ priv fn pictures(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
 }
 priv fn raw_of(px: [u32]) -> Vec<u8> { let out: Vec<u8> = []; for p in px { out.push_u32_le(p) }; out }
 
+/// Drags each kind of mark over a whole screen as the self test does, and times what one step paints.
+priv fn steps(px: [u32], s: core.Shape) needs { std.sys.Stdio } {
+    let tile: Vec<u32> = Vec.filled(512 * 512, 0)
+    for (kind, name) in [(core.Kind.Arrow, "arrow"), (.Line, "line"), (.Box, "box"), (.Circle, "circle"), (.Pen, "pen"), (.Marker, "marker"), (.Step, "step"), (.Blur, "blur"), (.Pixelate, "pixelate"), (.Erase, "erase"), (.Spotlight, "spotlight"), (.Detail, "detail")] {
+        let marks: Vec<core.Mark> = [core.Mark.new(kind, core.Pt { x: 300.0, y: 200.0 }, core.ACCENT, if kind is .Marker { 40.0 } else if kind is .Detail { 100.0 } else { 8.0 })]
+        let times: Vec<u64> = []
+        for i in 0u64..=11 {
+            let old = marks[0].reach()
+            marks[0].b = core.Pt { x: 300.0 + i.to_f32() * 72.0, y: 200.0 + i.to_f32() * 44.0 }
+            if kind is .Pen | .Marker { marks[0].path.push(marks[0].b) }
+            let from = std.perf.now_ns()
+            for ty in 0i64..4 { for tx in 0i64..5 {
+                let v = core.Area { x: tx * 512, y: ty * 512, w: 512, h: 512 }.within(s.area())
+                if !(kind is .Spotlight) && old.within(v).is_empty() && marks[0].reach().within(v).is_empty() { continue }
+                core.painted_into(px, s, marks, v, mut tile, 512)
+            } }
+            times.push((std.perf.now_ns() - from) / 1000)
+        }
+        let first = times[0]
+        times.sort()
+        std.sys.Stdio.eprintln("$name: first $first us, middle ${times[6]}, worst ${times[11]}")
+    }
+}
+
 /// The strips on every core, as the app does it on the Mac.
 priv fn fast_png(px: [u32], s: core.Shape) -> Vec<u8> needs { std.tasks.Tasks } {
     let lines = core.png_lines(s.h)
@@ -147,7 +171,7 @@ priv fn settings() -> str {
         if !line.label.is_empty() { out.push(text(core.LABEL_W + 20, base, 13, ink, "end", line.label)) }
         match line.control {
             .Check => {
-                let on = i == core.SET_COPY || i == core.SET_PREVIEW || i == core.SET_SHADOW
+                let on = i == core.SET_COPY || i == core.SET_PREVIEW || i == core.SET_SHADOW || i == core.SET_BREAKS
                 out.push(rect(core.Area { x: b.x, y: b.y + 3, w: 14, h: 14 }, if on { hex(core.ACCENT) } else { "#3a3a3d" }, 4, ""))
                 if on { out.push("<path d='M${b.x + 3},${b.y + 10} l3,3 l5,-6' fill='none' stroke='#fff' stroke-width='1.7' stroke-linecap='round'/>") }
                 out.push(text(b.x + 21, base, 13, ink, "start", line.text))
@@ -173,8 +197,9 @@ priv fn settings() -> str {
 }
 
 /// One of clottr's signs, as SVG draws the same path.
-priv fn drawn(path: str, a: core.Area) -> str {
-    let how = if path == core.SIGN_PIXELATE { "fill='${hex(core.INK)}'" } else { "fill='none' stroke='${hex(core.INK)}' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'" }
+priv fn drawn(path: str, a: core.Area) -> str { sign(path, false, a) }
+priv fn sign(path: str, solid: bool, a: core.Area) -> str {
+    let how = if solid { "fill='${hex(core.INK)}'" } else { "fill='none' stroke='${hex(core.INK)}' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'" }
     "<path transform='translate(${a.x} ${a.y})' d='$path' $how/>"
 }
 
@@ -194,11 +219,11 @@ priv fn editor(p: core.Shape) -> str {
         match part {
             .Slot { i } => {
                 if i == 7 { out.push(rect(a, "#3a3a3d", 6, "")) }
-                out.push(drawn(tools[all[i][0]].sign, a))
+                out.push(sign(tools[all[i][0]].sign, tools[all[i][0]].solid, a))
                 if all[i].len() > 1 { out.push("<path d='M${a.right() - 6},${a.bottom() - 3} h3 v-3 z' fill='$ink'/>") }
             }
             .Color { i } => {
-                out.push("<circle cx='${a.x + a.w / 2}' cy='${a.y + a.h / 2}' r='${a.w / 2 - 2}' fill='${hex(core.COLORS[i])}'/>")
+                if i == 6 { out.push("<circle cx='${a.x + a.w / 2}' cy='${a.y + a.h / 2}' r='${a.w / 2 - 3}' fill='none' stroke='$ink' stroke-width='1.5'/><path d='M${a.x + a.w / 2 - 3},${a.y + a.h / 2} h6 m-3,-3 v6' stroke='$ink' stroke-width='1.5' stroke-linecap='round'/>") } else { out.push("<circle cx='${a.x + a.w / 2}' cy='${a.y + a.h / 2}' r='${a.w / 2 - 2}' fill='${hex(core.COLORS[i])}'/>") }
                 if i == 0 { out.push("<circle cx='${a.x + a.w / 2}' cy='${a.y + a.h / 2}' r='${a.w / 2 + 1}' fill='none' stroke='$ink' stroke-width='1.5'/>") }
             }
             .Size { i } => {
@@ -218,7 +243,7 @@ priv fn editor(p: core.Shape) -> str {
     let (panel, row) = core.relatives(7, w)
     out.push("<g transform='translate(0 $top)'>")
     out.push(rect(panel, "#2a2a2d", 8, "stroke='#fff' stroke-opacity='0.14' stroke-width='0.5'"))
-    for (t, a) in row { out.push(drawn(tools[t].sign, a)) }
+    for (t, a) in row { out.push(sign(tools[t].sign, tools[t].solid, a)) }
     out.push("</g>")
     page(w, h + top, out)
 }
@@ -232,7 +257,7 @@ priv fn marked(px: [u32], s: core.Shape) -> core.Framed {
     let add = [
         (core.Kind.Blur, 60.0f32, 60.0f32, 560.0f32, 130.0f32, core.ACCENT, 6.0f32), (core.Kind.Pixelate, 60.0, 560.0, 480.0, 640.0, core.ACCENT, 6.0), (core.Kind.Erase, 900.0, 60.0, 1340.0, 130.0, core.ACCENT, 6.0),
         (core.Kind.Arrow, 1160.0, 640.0, 830.0, 440.0, core.ACCENT, 10.0), (core.Kind.Box, 180.0, 140.0, 820.0, 540.0, 0xFFD60A, 8.0), (core.Kind.Circle, 900.0, 200.0, 1300.0, 420.0, 0x30D158, 8.0),
-        (core.Kind.Line, 60.0, 720.0, 640.0, 720.0, 0x0A84FF, 8.0), (core.Kind.Step, 180.0, 140.0, 180.0, 140.0, core.ACCENT, 26.0),
+        (core.Kind.Line, 60.0, 720.0, 640.0, 720.0, 0x0A84FF, 8.0), (core.Kind.Step, 180.0, 140.0, 180.0, 140.0, core.ACCENT, 26.0), (core.Kind.Detail, 700.0, 620.0, 1240.0, 720.0, 0x0A84FF, 90.0),
     ]
     for (kind, ax, ay, bx, by, color, size) in add {
         let m = core.Mark.new(kind, core.Pt { x: ax, y: ay }, color, size)
@@ -252,9 +277,10 @@ priv fn marked(px: [u32], s: core.Shape) -> core.Framed {
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
     let args = std.os.args()
     let dir = if args.len() > 0 { args[0].clone() } else { "." }
-    if args.len() > 1 { pictures(dir)?; return 0 }
+    if args.len() > 1 && args[1] == "pictures" { pictures(dir)?; return 0 }
     let s = core.Shape { w: 2560, h: 1664, row: 2560 }
     let px = screen(s.w, s.h)
+    if args.len() > 1 { steps(px, s); return 0 }
     provide { std.tasks.PoolTasks } {
         let times: Vec<u64> = []
         let size: u64 = 0

@@ -1,0 +1,51 @@
+/// Recognized text in reading order.
+namespace core
+
+/// A piece of text and its place, counted from the upper left corner in parts of the picture.
+pub struct Word { pub text: str, pub x: f64, pub y: f64, pub w: f64, pub h: f64 }
+
+/// Pieces whose middles lie within half a height of each other form a line, read from the left. Lines
+/// are read from the top, and end with a line break or, without `breaks`, with a space.
+pub fn in_order(words: [Word], breaks: bool) -> str {
+    let left: Vec<u64> = []
+    for i in 0..words.len() { left.push(i) }
+    let out: str = ""
+    while left.len() > 0 {
+        let top = left[0]
+        for i in left { if words[i].y < words[top].y { top = i } }
+        let middle = words[top].y + words[top].h / 2.0
+        let line: Vec<u64> = []
+        let rest: Vec<u64> = []
+        for i in left {
+            let d = words[i].y + words[i].h / 2.0 - middle
+            if (if d < 0.0 { -d } else { d }) <= words[top].h / 2.0 { line.push(i) } else { rest.push(i) }
+        }
+        left = move rest
+        if out.len() > 0 { out.push(if breaks { "\n" } else { " " }) }
+        let first = true
+        while line.len() > 0 {
+            let k: u64 = 0
+            for j in 0..line.len() { if words[line[j]].x < words[line[k]].x { k = j } }
+            if !first { out.push(" ") }
+            out.push(words[line[k]].text)
+            first = false
+            let kept: Vec<u64> = []
+            for j in 0..line.len() { if j != k { kept.push(line[j]) } }
+            line = move kept
+        }
+    }
+    out
+}
+
+/// The first line for a short note, cut at `most` letters.
+pub fn short_note(text: str, most: u64) -> str {
+    let out: str = ""
+    let n: u64 = 0
+    for c in text.trim().chars() {
+        if c == 10 { out.push(" …"); break }
+        if n == most { out.push("…"); break }
+        std.text.push_char(mut out, c)
+        n += 1
+    }
+    out
+}

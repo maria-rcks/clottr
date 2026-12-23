@@ -7,7 +7,9 @@ pub struct Backdrop { pub pad: i64, pub radius: f32, pub from: u32, pub to: u32 
 
 /// Everything a change can touch. Undo keeps whole states: marks are small, and nothing can be forgotten.
 @derive(Eq)
-pub struct State { pub marks: Vec<Mark>, pub crop: Area, pub backdrop: Option<Backdrop>, pub half: bool }
+pub struct State { pub marks: Vec<Mark>, pub crop: Area, pub backdrop: Option<Backdrop>, pub half: bool
+    /// Quarters by which the original was turned clockwise.
+    pub turns: u64 }
 
 pub struct Edit {
     pub shape: Shape
@@ -26,7 +28,7 @@ pub fn is_clear(px: [u32], s: Shape) -> bool {
 
 pub fn Edit.open(px: [u32], shape: Shape) -> Edit { Edit.of(shape, is_clear(px, shape)) }
 pub fn Edit.of(shape: Shape, clear: bool) -> Edit {
-    Edit { shape, clear, now: State { marks: [], crop: shape.area(), backdrop: .None, half: false }, past: [], future: [], chosen: .None }
+    Edit { shape, clear, now: State { marks: [], crop: shape.area(), backdrop: .None, half: false, turns: 0 }, past: [], future: [], chosen: .None }
 }
 
 /// Call before a change, so that undo leads back to here.
@@ -47,7 +49,20 @@ priv fn step(mut e: Edit, back: bool) -> bool {
     let old = std.mem.replace(mut e.now, move next)
     if back { e.future.push(move old) } else { e.past.push(move old) }
     e.chosen = .None
+    if (e.now.turns + turns_of(if back { e.future } else { e.past })) % 2 == 1 { e.shape = Shape { w: e.shape.h, h: e.shape.w, row: e.shape.h } }
     true
+}
+priv fn turns_of(states: [State]) -> u64 { states[states.len() - 1].turns }
+
+/// Turns everything clockwise by a quarter. The caller turns the pixels and sets how their lines lie.
+pub fn Edit.turn(mut e: Edit) {
+    let h = e.shape.h
+    let marks: Vec<Mark> = []
+    for m in e.now.marks { marks.push(m.turned(h.to_f32())) }
+    e.now.marks = move marks
+    e.now.crop = e.now.crop.turned(h.to_i64())
+    e.now.turns = (e.now.turns + 1) % 4
+    e.shape = Shape { w: h, h: e.shape.w, row: h }
 }
 pub fn Edit.undo(mut e: Edit) -> bool { step(mut e, true) }
 pub fn Edit.redo(mut e: Edit) -> bool { step(mut e, false) }
@@ -66,7 +81,7 @@ pub fn Edit.next_step(e: Edit) -> u32 {
     last + 1
 }
 
-/// Where the screen has to be drawn again when a mark changes. A spotlight reaches everything.
+/// Where the screen has to be drawn again when a mark comes or goes. A spotlight reaches everything.
 pub fn Edit.touched(e: Edit, m: Mark) -> Area { if m.kind is .Spotlight { e.shape.area() } else { m.reach().within(e.shape.area()) } }
 
 pub fn halved_shape(s: Shape) -> Shape { let w = std.num.max<u64>(1, s.w / 2); Shape { w, h: std.num.max<u64>(1, s.h / 2), row: w } }
