@@ -1,0 +1,74 @@
+/// Selections in whole pixels. The origin is the upper left corner.
+namespace core
+
+@derive(Copy, Eq, Show)
+pub struct Point { pub x: i64, pub y: i64 }
+/// `w` and `h` count pixels, so an area of one pixel has a width of 1.
+@derive(Copy, Eq, Show)
+pub struct Area { pub x: i64, pub y: i64, pub w: i64, pub h: i64 }
+@derive(Copy, Eq, Show)
+pub enum Way { Left, Right, Up, Down }
+
+pub fn Area.right(a: Area) -> i64 { a.x + a.w }
+pub fn Area.bottom(a: Area) -> i64 { a.y + a.h }
+pub fn Area.is_empty(a: Area) -> bool { a.w <= 0 || a.h <= 0 }
+pub fn Area.has(a: Area, p: Point) -> bool { p.x >= a.x && p.y >= a.y && p.x < a.right() && p.y < a.bottom() }
+
+priv fn low(a: i64, b: i64) -> i64 { if a < b { a } else { b } }
+priv fn high(a: i64, b: i64) -> i64 { if a > b { a } else { b } }
+priv fn size(a: i64) -> i64 { if a < 0 { -a } else { a } }
+
+/// The part of `a` inside `limit`, or an area without pixels.
+pub fn Area.within(a: Area, limit: Area) -> Area {
+    let x = high(a.x, limit.x)
+    let y = high(a.y, limit.y)
+    Area { x, y, w: high(0, low(a.right(), limit.right()) - x), h: high(0, low(a.bottom(), limit.bottom()) - y) }
+}
+
+/// `a` moved so that it fits into `limit`, without changing its size.
+pub fn Area.pushed_into(a: Area, limit: Area) -> Area {
+    Area { x: high(limit.x, low(a.x, limit.right() - a.w)), y: high(limit.y, low(a.y, limit.bottom() - a.h)), ..a }
+}
+
+/// From the pixel where the button went down to the one under the pointer, both included.
+/// A square takes the longer side and stops at `limit`.
+pub fn dragged(from: Point, to: Point, square: bool, limit: Area) -> Area {
+    let w = size(to.x - from.x) + 1
+    let h = size(to.y - from.y) + 1
+    if square {
+        let room_x = if to.x < from.x { from.x - limit.x + 1 } else { limit.right() - from.x }
+        let room_y = if to.y < from.y { from.y - limit.y + 1 } else { limit.bottom() - from.y }
+        let side = low(high(w, h), low(room_x, room_y))
+        w = side
+        h = side
+    }
+    let x = if to.x < from.x { from.x - w + 1 } else { from.x }
+    let y = if to.y < from.y { from.y - h + 1 } else { from.y }
+    Area { x, y, w, h }.within(limit)
+}
+
+pub fn Point.moved(p: Point, way: Way, by: i64) -> Point {
+    match way {
+        .Left => Point { x: p.x - by, y: p.y }
+        .Right => Point { x: p.x + by, y: p.y }
+        .Up => Point { x: p.x, y: p.y - by }
+        .Down => Point { x: p.x, y: p.y + by }
+    }
+}
+
+pub fn Point.kept_in(p: Point, limit: Area) -> Point {
+    Point { x: high(limit.x, low(p.x, limit.right() - 1)), y: high(limit.y, low(p.y, limit.bottom() - 1)) }
+}
+
+/// Where a panel of `w` by `h` goes: beside the pointer, on the side that has room.
+pub fn beside(p: Point, w: i64, h: i64, gap: i64, limit: Area) -> Area {
+    let x = if p.x + gap + w <= limit.right() { p.x + gap } else { p.x - gap - w }
+    let y = if p.y + gap + h <= limit.bottom() { p.y + gap } else { p.y - gap - h }
+    Area { x, y, w, h }.pushed_into(limit)
+}
+
+/// Where the size of `a` is written: under its lower right corner, inside it when there is no room.
+pub fn tag_place(a: Area, w: i64, h: i64, gap: i64, limit: Area) -> Area {
+    let y = if a.bottom() + gap + h <= limit.bottom() { a.bottom() + gap } else { a.bottom() - gap - h }
+    Area { x: a.right() - w, y, w, h }.pushed_into(limit)
+}

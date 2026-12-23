@@ -1,0 +1,106 @@
+namespace core
+
+const SCREEN: Area = Area { x: 0, y: 0, w: 100, h: 80 }
+
+test "a drag includes both end pixels, in every direction" {
+    assert dragged(Point { x: 10, y: 20 }, Point { x: 10, y: 20 }, false, SCREEN) == Area { x: 10, y: 20, w: 1, h: 1 }
+    assert dragged(Point { x: 10, y: 20 }, Point { x: 14, y: 21 }, false, SCREEN) == Area { x: 10, y: 20, w: 5, h: 2 }
+    assert dragged(Point { x: 14, y: 21 }, Point { x: 10, y: 20 }, false, SCREEN) == Area { x: 10, y: 20, w: 5, h: 2 }
+    assert dragged(Point { x: 90, y: 70 }, Point { x: 300, y: -5 }, false, SCREEN) == Area { x: 90, y: 0, w: 10, h: 71 }
+}
+
+test "a square keeps equal sides, also at the border" {
+    assert dragged(Point { x: 10, y: 10 }, Point { x: 14, y: 11 }, true, SCREEN) == Area { x: 10, y: 10, w: 5, h: 5 }
+    assert dragged(Point { x: 10, y: 10 }, Point { x: 8, y: 6 }, true, SCREEN) == Area { x: 6, y: 6, w: 5, h: 5 }
+    let corner = dragged(Point { x: 95, y: 10 }, Point { x: 99, y: 60 }, true, SCREEN)
+    assert corner == Area { x: 95, y: 10, w: 5, h: 5 }
+}
+
+test "panels stay on the screen" {
+    for p in [Point { x: 0, y: 0 }, Point { x: 99, y: 79 }, Point { x: 50, y: 79 }, Point { x: 99, y: 0 }] {
+        let a = beside(p, 30, 20, 4, SCREEN)
+        assert a.within(SCREEN) == a && !a.has(p)
+    }
+    let whole = tag_place(SCREEN, 20, 8, 3, SCREEN)
+    assert whole.within(SCREEN) == whole
+}
+
+test "snapping finds the box and leaves plain ground alone" {
+    let s = Shape { w: 100, h: 80, row: 104 }
+    let px: Vec<u32> = Vec.filled(s.row * s.h, 0xff20_2020)
+    let box = Area { x: 20, y: 30, w: 40, h: 25 }
+    for y in 30u64..55 { for x in 20u64..60 { px[y * s.row + x] = 0xffe0_e0e0 } }
+    assert snapped(px, s, Area { x: 17, y: 33, w: 45, h: 20 }, 5) == box
+    assert snapped(px, s, box, 5) == box
+    let plain = Area { x: 70, y: 5, w: 10, h: 10 }
+    assert snapped(px, s, plain, 5) == plain
+}
+
+test "file names are filled in and safe" {
+    let at = Moment { year: 2026, month: 3, day: 9, hour: 7, minute: 5, second: 0 }
+    assert file_name(DEFAULT_PATTERN, at, 10, 20, "") == "clottr 2026-03-09 07.05.00"
+    assert file_name("{app} {width}x{height}", at, 10, 20, "a/b:c") == "a-b.c 10x20"
+    assert file_name("../../x", at, 1, 1, "") == "-..-x"
+    assert file_name(" . ", at, 1, 1, "") == "clottr"
+    assert file_name("ä".clone().replace("ä", "äääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääää"), at, 1, 1, "").len() <= 200
+    assert numbered("a", 1, "png") == "a.png" && numbered("a", 2, "png") == "a 2.png"
+}
+
+/// Something like a screen: flat ground, repeated marks, a gradient and noise.
+@overflow(wrap)
+priv fn picture(s: Shape, kind: u64) -> Vec<u32> {
+    let px: Vec<u32> = Vec.with_capacity(s.row * s.h)
+    let seed: u32 = 77
+    for y in 0..s.h { for x in 0..s.row {
+        seed = seed * 1664525 + 1013904223
+        let v: u32 = match kind {
+            0 => 0x1e1e1e
+            1 => if (x / 3 + y / 5) % 7 == 0 { 0xe51732 } else { 0xf4f4f4 }
+            2 => ((x * 255 / s.row) << 16 | (y * 255 / s.h) << 8 | 90).to_u32()
+            _ => seed >> 8
+        }
+        px.push(v | (((x + y) & 255).to_u32() << 24))
+    } }
+    px
+}
+
+priv fn comes_back(px: [u32], s: Shape, a: Area, alpha: bool) -> bool needs { std.tasks.Tasks } fails { image.Error } {
+    let file = png(px, s, a, alpha, 2)
+    let got = image.png_decode(file, image.Caps.default(), .Libpng)?
+    if got.w.to_i64() != a.w || got.h.to_i64() != a.h { return false }
+    for y in 0..a.h.to_u64() { for x in 0..a.w.to_u64() {
+        let p = px[(a.y.to_u64() + y) * s.row + a.x.to_u64() + x]
+        let at = (y * a.w.to_u64() + x) * 4
+        let back = (got.pixels[at].to_u32() << 16) | (got.pixels[at + 1].to_u32() << 8) | got.pixels[at + 2].to_u32()
+        if back != (p & 0xff_ffff) { return false }
+        if got.pixels[at + 3].to_u32() != (if alpha { p >> 24 } else { 255u32 }) { return false }
+    } }
+    true
+}
+
+test "every pixel comes back from the PNG" {
+    provide { std.tasks.PoolTasks } {
+        let s = Shape { w: 300, h: 200, row: 320 }
+        for kind in 0u64..4 {
+            let px = picture(s, kind)
+            for a in [s.area(), Area { x: 7, y: 3, w: 1, h: 1 }, Area { x: 299, y: 0, w: 1, h: 200 }, Area { x: 5, y: 199, w: 290, h: 1 }, Area { x: 33, y: 31, w: 201, h: 97 }] {
+                assert comes_back(px, s, a, false)?
+                assert comes_back(px, s, a, true)?
+            }
+        }
+    }
+}
+
+test "code lengths fit their limit even for lopsided counts" {
+    let counts: Vec<u32> = []
+    let a: u32 = 1
+    let b: u32 = 1
+    for _i in 0..30 { counts.push(a); let c = a + b; a = b; b = c }
+    for limit in [7u8, 15u8] {
+        let lengths: Vec<u8> = Vec.filled(30, 0)
+        lengths_for(counts, limit, mut lengths)
+        let taken: u64 = 0
+        for l in lengths { assert l > 0 && l <= limit; taken += 32768u64 >> l.to_u64() }
+        assert taken <= 32768
+    }
+}

@@ -1,0 +1,38 @@
+namespace draw
+
+/// A whole Retina screen with windows and text-like marks, for measuring.
+@overflow(wrap)
+priv fn screen(w: u64, h: u64) -> Vec<u32> {
+    let px: Vec<u32> = Vec.with_capacity(w * h)
+    let seed: u32 = 1
+    for y in 0..h { for x in 0..w {
+        let v: u32 = ((x * 60 / w + 20) << 16 | (y * 50 / h + 20) << 8 | 70).to_u32()
+        if x > 300 && x < 2100 && y > 200 && y < 1400 {
+            let cell = (x / 14) * 7919 + (y / 34) * 104729
+            seed = cell.to_u32() * 2654435761
+            let ink = y % 34 > 8 && y % 34 < 28 && ((seed >> ((x % 14) / 2 + (y % 34) / 5).to_u32()) & 1) == 1
+            v = if ink { 0xd4d4d4 } else { 0x1e1e1e }
+        }
+        px.push(v | 0xff00_0000)
+    } }
+    px
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let s = core.Shape { w: 2560, h: 1664, row: 2560 }
+    let px = screen(s.w, s.h)
+    provide { std.tasks.PoolTasks } {
+        let times: Vec<u64> = []
+        let size: u64 = 0
+        for i in 0..15 {
+            let from = std.perf.now_ns()
+            let file = core.png(px, s, s.area(), false, 2)
+            times.push(std.perf.now_ns() - from)
+            size = file.len()
+            if i == 0 { std.sys.Fs.write("/tmp/screen.png", file)? }
+        }
+        times.sort()
+        std.sys.Stdio.eprintln("whole screen as PNG: ${size / 1000} kB, middle ${times[7] / 1000} us, best ${times[0] / 1000} us, on ${std.tasks.Tasks.width()} threads")
+    }
+    0
+}

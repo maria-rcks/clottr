@@ -1,0 +1,63 @@
+/// Finds the edges of what is on screen, so that a selection fits a button or a picture exactly.
+namespace core
+
+/// How pixels lie in memory: `row` pixels from one line to the next. A pixel is 0xAARRGGBB.
+@derive(Copy, Eq, Show)
+pub struct Shape { pub w: u64, pub h: u64, pub row: u64 }
+
+pub fn Shape.area(s: Shape) -> Area { Area { x: 0, y: 0, w: s.w.to_i64(), h: s.h.to_i64() } }
+
+/// Difference between two pixels, 0 to 765.
+@inline
+pub fn apart(a: u32, b: u32) -> u32 {
+    let r = ((a >> 16) & 255).to_i32() - ((b >> 16) & 255).to_i32()
+    let g = ((a >> 8) & 255).to_i32() - ((b >> 8) & 255).to_i32()
+    let l = (a & 255).to_i32() - (b & 255).to_i32()
+    ((if r < 0 { -r } else { r }) + (if g < 0 { -g } else { g }) + (if l < 0 { -l } else { l })).to_u32()
+}
+
+/// How strongly the picture changes across the line before column (or row) `at`, summed over `from..to`.
+priv fn strength(px: [u32], s: Shape, upright: bool, at: i64, from: i64, to: i64) -> u64 {
+    let sum: u64 = 0
+    let span = to - from
+    let step = if span > 512 { span / 256 } else { 1 }
+    let i = from
+    let seen: u64 = 0
+    while i < to {
+        let one = if upright { i.to_u64() * s.row + at.to_u64() } else { at.to_u64() * s.row + i.to_u64() }
+        let other = if upright { one - 1 } else { one - s.row }
+        sum += apart(px[one], px[other]).to_u64()
+        seen += 1
+        i += step
+    }
+    if seen == 0 { 0 } else { sum / seen }
+}
+
+/// The line within `reach` of `at` with the clearest edge, or `at` itself when nothing stands out.
+priv fn nearest_edge(px: [u32], s: Shape, upright: bool, at: i64, from: i64, to: i64, reach: i64) -> i64 {
+    let end = if upright { s.w.to_i64() } else { s.h.to_i64() }
+    let best = at
+    let most: u64 = 8
+    for d in 0..=reach {
+        for side in 0..2 {
+            let line = if side == 0 { at - d } else { at + d }
+            if line <= 0 || line >= end || (d == 0 && side == 1) { continue }
+            let found = strength(px, s, upright, line, from, to)
+            // A farther line has to be clearer, not just equal.
+            if found > most + most / 8 { most = found; best = line }
+        }
+    }
+    best
+}
+
+/// `a` with each side moved to the clearest edge at most `reach` pixels away.
+pub fn snapped(px: [u32], s: Shape, a: Area, reach: i64) -> Area {
+    let a = a.within(s.area())
+    if a.is_empty() { return a }
+    let left = nearest_edge(px, s, true, a.x, a.y, a.bottom(), reach)
+    let right = nearest_edge(px, s, true, a.right(), a.y, a.bottom(), reach)
+    let top = nearest_edge(px, s, false, a.y, a.x, a.right(), reach)
+    let bottom = nearest_edge(px, s, false, a.bottom(), a.x, a.right(), reach)
+    if right <= left || bottom <= top { return a }
+    Area { x: left, y: top, w: right - left, h: bottom - top }
+}

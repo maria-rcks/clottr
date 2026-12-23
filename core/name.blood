@@ -1,0 +1,31 @@
+/// File names from a pattern, like `Screenshot {date} at {time}`.
+namespace core
+
+@derive(Copy, Eq, Show)
+pub struct Moment { pub year: u64, pub month: u64, pub day: u64, pub hour: u64, pub minute: u64, pub second: u64 }
+
+pub const DEFAULT_PATTERN: str = "clottr {date} {time}"
+
+priv fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// Fills in `{date} {time} {year} {month} {day} {hour} {minute} {second} {width} {height} {app}`.
+/// The result is one safe file name: no slashes or colons, no leading dot, at most 200 bytes.
+pub fn file_name(pattern: str, at: Moment, w: u64, h: u64, app: str) -> str {
+    let out = pattern.clone()
+        .replace("{date}", "${at.year}-${two(at.month)}-${two(at.day)}")
+        .replace("{time}", "${two(at.hour)}.${two(at.minute)}.${two(at.second)}")
+        .replace("{year}", "${at.year}").replace("{month}", two(at.month)).replace("{day}", two(at.day))
+        .replace("{hour}", two(at.hour)).replace("{minute}", two(at.minute)).replace("{second}", two(at.second))
+        .replace("{width}", "$w").replace("{height}", "$h").replace("{app}", app)
+        .replace("/", "-").replace(":", ".").replace("\n", " ").replace("\0", "")
+    let start: u64 = 0
+    while start < out.len() && (out.byte(start) == '.' || out.byte(start) == ' ') { start += 1 }
+    let end = if out.len() - start > 200 { out.floor_char_boundary(start + 200) } else { out.len() }
+    let clean = out[start..end].trim()
+    if clean.is_empty() { "clottr" } else { clean }
+}
+
+/// `name.png`, or `name 2.png` and so on when earlier ones exist.
+pub fn numbered(name: str, n: u64, ending: str) -> str {
+    if n < 2 { "$name.$ending" } else { "$name $n.$ending" }
+}

@@ -1,0 +1,7 @@
+/// Draws clottr's windows on Linux, from the same numbers the app uses.
+Package {
+    name: "draw"
+    entry: "draw.main"
+    caps: [.Fs, .Stdio, .Env, .Clock, .Scheduler]
+    deps: [Dep { name: "core", caps: [.Scheduler] }]
+}

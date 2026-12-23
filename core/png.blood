@@ -1,0 +1,350 @@
+/// A PNG encoder for screenshots that uses every core. The picture is cut into strips, each strip is
+/// packed on its own and ends on a whole byte, and the strips are joined into one stream.
+namespace core
+
+const HASH_BITS: u32 = 15
+const BLOCK_TOKENS: u64 = 1 << 15
+const MATCH: u32 = 1 << 31
+
+/// One packed strip: a finished IDAT chunk without its zlib frame, and the checksum of what went in.
+priv struct Strip { chunk: Vec<u8>, sum: u32, raw: u64 }
+
+priv struct Bits { out: Vec<u8>, held: u64, count: u32 }
+
+@inline @overflow(wrap)
+priv fn Bits.put(mut b: Bits, value: u64, n: u32) {
+    b.held = b.held | (value << b.count)
+    b.count += n
+    if b.count >= 32 {
+        b.out.push_u32_le(b.held.to_u32())
+        b.held = b.held >> 32
+        b.count -= 32
+    }
+}
+
+priv fn Bits.align(mut b: Bits) {
+    while b.count > 0 {
+        b.out.push((b.held & 255).to_u8())
+        b.held = b.held >> 8
+        b.count = if b.count > 8 { b.count - 8 } else { 0 }
+    }
+    b.held = 0
+}
+
+/// Code lengths of at most `limit` bits for `counts`, by Huffman's method. Lengths that come out too
+/// long are shortened, and shorter ones made longer until the code fits again.
+priv fn lengths_for(counts: [u32], limit: u8, mut lengths: [u8]) {
+    let used: Vec<u64> = []
+    for i in 0..counts.len() { lengths[i] = 0; if counts[i] > 0 { used.push((counts[i].to_u64() << 16) | i) } }
+    if used.len() == 0 { return }
+    if used.len() == 1 { lengths[used[0] & 0xffff] = 1; return }
+    used.sort()
+    let n = used.len()
+    // Leaves come first, then the joined nodes in the order they are made, which is sorted too.
+    let weight: Vec<u64> = Vec.filled(2 * n - 1, 0)
+    let parent: Vec<u64> = Vec.filled(2 * n - 1, 0)
+    for i in 0..n { weight[i] = used[i] >> 16 }
+    let leaf: u64 = 0
+    let node: u64 = n
+    for next in n..2 * n - 1 {
+        let sum: u64 = 0
+        for _k in 0..2 {
+            let pick = if leaf < n && (node >= next || weight[leaf] <= weight[node]) { leaf += 1; leaf - 1 } else { node += 1; node - 1 }
+            sum += weight[pick]
+            parent[pick] = next
+        }
+        weight[next] = sum
+    }
+    let depth: Vec<u8> = Vec.filled(2 * n - 1, 0)
+    let i = 2 * n - 2
+    while i > 0 { i -= 1; depth[i] = depth[parent[i]] + 1 }
+    let full: u64 = 1 << limit.to_u64()
+    let taken: u64 = 0
+    for i in 0..n {
+        if depth[i] > limit { depth[i] = limit }
+        taken += full >> depth[i].to_u64()
+    }
+    // Rarest first: a longer code there costs least.
+    while taken > full {
+        for i in 0..n {
+            if taken <= full { break }
+            if depth[i] < limit { taken -= full >> (depth[i].to_u64() + 1); depth[i] += 1 }
+        }
+    }
+    for i in 0..n { lengths[used[i] & 0xffff] = depth[i] }
+}
+
+/// Canonical codes with their bits turned round, as deflate wants them.
+priv fn codes_for(lengths: [u8], mut codes: [u16]) {
+    let per: [u32; 17] = [0u32; 17]
+    for l in lengths { if l > 0 { per[l.to_u64()] += 1 } }
+    let next: [u32; 17] = [0u32; 17]
+    let code: u32 = 0
+    for bits in 1u64..17 { code = (code + per[bits - 1]) << 1; next[bits] = code }
+    for i in 0..lengths.len() {
+        let l = lengths[i].to_u32()
+        if l == 0 { continue }
+        let c = next[l.to_u64()]
+        next[l.to_u64()] += 1
+        let turned: u32 = 0
+        for k in 0..l { turned = turned | (((c >> k) & 1) << (l - 1 - k)) }
+        codes[i] = turned.to_u16()
+    }
+}
+
+/// Deflate's symbol, extra bits and their value for a length of 3 to 258.
+@inline
+priv fn length_code(len: u32) -> (u64, u32, u32) {
+    if len == 258 { return (285, 0, 0) }
+    let l = len - 3
+    if l < 8 { return ((257 + l).to_u64(), 0, 0) }
+    let top = 31 - l.leading_zeros()
+    let extra = top - 2
+    ((257 + 4 * extra + (l >> extra)).to_u64(), extra, l & ((1 << extra) - 1))
+}
+
+/// The same for a distance minus one.
+@inline
+priv fn distance_code(d: u32) -> (u64, u32, u32) {
+    if d < 4 { return (d.to_u64(), 0, 0) }
+    let top = 31 - d.leading_zeros()
+    let extra = top - 1
+    ((2 * extra + (d >> extra)).to_u64(), extra, d & ((1 << extra) - 1))
+}
+
+const ORDER: [u8; 19] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
+
+priv fn write_block(mut b: Bits, tokens: [u32], mut literals: [u32], mut distances: [u32]) {
+    literals[256] = 1
+    if distances[0] == 0 { distances[0] = 1 }
+    if distances[1] == 0 { distances[1] = 1 }
+    let lit_len: [u8; 286] = [0u8; 286]
+    let dist_len: [u8; 30] = [0u8; 30]
+    lengths_for(literals, 15, mut lit_len)
+    lengths_for(distances, 15, mut dist_len)
+    let lit_code: [u16; 286] = [0u16; 286]
+    let dist_code: [u16; 30] = [0u16; 30]
+    codes_for(lit_len, mut lit_code)
+    codes_for(dist_len, mut dist_code)
+
+    // The lengths themselves, with runs of zeros shortened.
+    let all: Vec<u8> = []
+    for l in lit_len { all.push(l) }
+    for l in dist_len { all.push(l) }
+    let small: Vec<u32> = []
+    let small_counts: [u32; 19] = [0u32; 19]
+    let i: u64 = 0
+    while i < all.len() {
+        let run: u64 = 1
+        while i + run < all.len() && all[i + run] == all[i] && run < 138 { run += 1 }
+        if all[i] == 0 && run >= 3 {
+            let s: u32 = if run >= 11 { 18 } else { 17 }
+            small.push(s | ((run - (if s == 18 { 11u64 } else { 3u64 })).to_u32() << 8))
+            small_counts[s.to_u64()] += 1
+            i += run
+        } else {
+            small.push(all[i].to_u32())
+            small_counts[all[i].to_u64()] += 1
+            i += 1
+        }
+    }
+    let small_len: [u8; 19] = [0u8; 19]
+    let small_code: [u16; 19] = [0u16; 19]
+    lengths_for(small_counts, 7, mut small_len)
+    codes_for(small_len, mut small_code)
+    b.put(4, 3)
+    b.put(29, 5)
+    b.put(29, 5)
+    b.put(15, 4)
+    for o in ORDER { b.put(small_len[o.to_u64()].to_u64(), 3) }
+    for s in small {
+        let sym = (s & 255).to_u64()
+        b.put(small_code[sym].to_u64(), small_len[sym].to_u32())
+        if sym == 17 { b.put((s >> 8).to_u64(), 3) }
+        if sym == 18 { b.put((s >> 8).to_u64(), 7) }
+    }
+    for t in tokens {
+        if t & MATCH == 0 {
+            b.put(lit_code[t.to_u64()].to_u64(), lit_len[t.to_u64()].to_u32())
+        } else {
+            let (ls, le, lv) = length_code((t >> 16) & 0x1ff)
+            b.put(lit_code[ls].to_u64(), lit_len[ls].to_u32())
+            if le > 0 { b.put(lv.to_u64(), le) }
+            let (ds, de, dv) = distance_code(t & 0xffff)
+            b.put(dist_code[ds].to_u64(), dist_len[ds].to_u32())
+            if de > 0 { b.put(dv.to_u64(), de) }
+        }
+    }
+    b.put(lit_code[256].to_u64(), lit_len[256].to_u32())
+}
+
+/// Packs `raw` as deflate blocks that end on a whole byte and leave the stream open.
+@overflow(wrap)
+priv fn pack(raw: [u8], mut b: Bits) {
+    let table: Vec<u32> = Vec.filled(1 << HASH_BITS.to_u64(), 0)
+    let slots = table.view_of_mut()
+    let tokens: Vec<u32> = Vec.with_capacity(BLOCK_TOKENS)
+    let literals: [u32; 286] = [0u32; 286]
+    let distances: [u32; 30] = [0u32; 30]
+    let n = raw.len()
+    let i: u64 = 0
+    while i < n {
+        let len: u64 = 0
+        let back: u64 = 0
+        if i + 4 <= n {
+            let word = std.bytes.load_u32_le(raw, i)
+            let slot = (word * 0x9e37_79b1 >> (32 - HASH_BITS)).to_u64()
+            let seen = slots[slot].to_u64()
+            slots[slot] = (i + 1).to_u32()
+            if seen > 0 && i + 1 - seen <= 32768 && std.bytes.load_u32_le(raw, seen - 1) == word {
+                let from = seen - 1
+                let most = if n - i < 258 { n - i } else { 258 }
+                len = 4
+                while len + 8 <= most {
+                    let diff = std.bytes.load_u64_le(raw, from + len) ^ std.bytes.load_u64_le(raw, i + len)
+                    if diff != 0 { len += diff.trailing_zeros() / 8; break }
+                    len += 8
+                }
+                if len + 8 > most { while len < most && raw[from + len] == raw[i + len] { len += 1 } }
+                back = i - from
+            }
+        }
+        if len >= 4 {
+            tokens.push(MATCH | (len.to_u32() << 16) | (back - 1).to_u32())
+            let (ls, _a, _b) = length_code(len.to_u32())
+            let (ds, _c, _d) = distance_code((back - 1).to_u32())
+            literals[ls] += 1
+            distances[ds] += 1
+            i += len
+        } else {
+            tokens.push(raw[i].to_u32())
+            literals[raw[i].to_u64()] += 1
+            i += 1
+        }
+        if tokens.len() == BLOCK_TOKENS {
+            write_block(mut b, tokens, mut literals, mut distances)
+            tokens.clear()
+            literals = [0u32; 286]
+            distances = [0u32; 30]
+        }
+    }
+    if tokens.len() > 0 { write_block(mut b, tokens, mut literals, mut distances) }
+    // An empty stored block brings the stream to a whole byte.
+    b.put(0, 3)
+    b.align()
+    b.out.push_u32_le(0xffff_0000)
+}
+
+/// One line as PNG bytes, each the difference to the line above. The first line has nothing above it.
+@inline @overflow(wrap)
+priv fn filter_line(line: [u32], above: [u32], alpha: bool, mut out: [u8]) {
+    out[0] = 2
+    let at: u64 = 1
+    if alpha {
+        for x in 0..line.len() {
+            let p = line[x]
+            let q = above[x]
+            out[at] = ((p >> 16) - (q >> 16)).to_u8()
+            out[at + 1] = ((p >> 8) - (q >> 8)).to_u8()
+            out[at + 2] = (p - q).to_u8()
+            out[at + 3] = ((p >> 24) - (q >> 24)).to_u8()
+            at += 4
+        }
+    } else {
+        for x in 0..line.len() {
+            let p = line[x]
+            let q = above[x]
+            out[at] = ((p >> 16) - (q >> 16)).to_u8()
+            out[at + 1] = ((p >> 8) - (q >> 8)).to_u8()
+            out[at + 2] = (p - q).to_u8()
+            at += 3
+        }
+    }
+}
+
+priv fn strip(px: [u32], s: Shape, a: Area, from: u64, to: u64, alpha: bool) -> Strip {
+    let w = a.w.to_u64()
+    let line = 1 + w * (if alpha { 4u64 } else { 3u64 })
+    let raw: Vec<u8> = Vec.filled((to - from) * line, 0)
+    let nothing: Vec<u32> = Vec.filled(if from == 0 { w } else { 0 }, 0)
+    let start = a.y.to_u64() * s.row + a.x.to_u64()
+    for y in from..to {
+        let here = start + y * s.row
+        let above: [u32] = if y == 0 { nothing.view_of() } else { px[here - s.row..here - s.row + w] }
+        filter_line(px[here..here + w], above, alpha, mut raw[(y - from) * line..(y - from + 1) * line])
+    }
+    let b = Bits { out: Vec.with_capacity(raw.len() / 6 + 1024), held: 0, count: 0 }
+    b.out.push_u32_be(0)
+    b.out.push_bytes(b"IDAT")
+    if from == 0 { b.out.push(0x78); b.out.push(0x01) }
+    pack(raw, mut b)
+    let Bits { out, .. } = move b
+    seal(mut out, 0)
+    Strip { sum: std.compress.deflate.adler32(raw), raw: raw.len(), chunk: move out }
+}
+
+/// Writes length and checksum of the chunk that starts at `at` and ends at the end.
+priv fn seal(mut out: Vec<u8>, at: u64) {
+    out.put_u32_be(at, (out.len() - at - 8).to_u32())
+    let sum = std.hash.crc32(out.view_of()[at + 4..out.len()])
+    out.push_u32_be(sum)
+}
+
+priv fn add_chunk(mut out: Vec<u8>, name: [u8], data: [u8]) {
+    let at = out.len()
+    out.push_u32_be(0)
+    out.push_bytes(name)
+    out.push_bytes(data)
+    seal(mut out, at)
+}
+
+/// The Adler-32 checksum of two pieces after each other, `size` being the length of the second.
+@overflow(wrap)
+priv fn joined_sum(a: u32, b: u32, size: u64) -> u32 {
+    let m: u64 = 65521
+    let a1 = (a & 0xffff).to_u64()
+    let a2 = (a >> 16).to_u64()
+    let b1 = (b & 0xffff).to_u64()
+    let b2 = (b >> 16).to_u64()
+    let one = (a1 + b1 + m - 1) % m
+    let two = (a2 + b2 + (size % m) * ((a1 + m - 1) % m)) % m
+    (one | (two << 16)).to_u32()
+}
+
+/// The part `a` of a picture as PNG. `scale` is 2 for Retina, which makes other apps show it at the
+/// size it had on screen. Without `alpha` the pixels count as opaque.
+pub fn png(px: [u32], s: Shape, a: Area, alpha: bool, scale: u64) -> Vec<u8> needs { std.tasks.Tasks } {
+    let a = a.within(s.area())
+    let w = a.w.to_u64()
+    let h = a.h.to_u64()
+    let rows = std.num.max<u64>(32, (h + 23) / 24)
+    let starts: Vec<u64> = []
+    let y: u64 = 0
+    while y < h { starts.push(y); y += rows }
+    let strips = std.tasks.par_map_dynamic(starts, 1) { from => strip(px, s, a, from, std.num.min<u64>(h, from + rows), alpha) }
+    let size: u64 = 128
+    for one in strips { size += one.chunk.len() }
+    let out: Vec<u8> = Vec.with_capacity(size)
+    out.push_bytes(b"\x89PNG\r\n\x1a\n")
+    let head: Vec<u8> = []
+    head.push_u32_be(w.to_u32())
+    head.push_u32_be(h.to_u32())
+    head.push_bytes(if alpha { b"\x08\x06\x00\x00\x00" } else { b"\x08\x02\x00\x00\x00" })
+    add_chunk(mut out, b"IHDR", head)
+    add_chunk(mut out, b"sRGB", b"\x00")
+    let dots: Vec<u8> = []
+    dots.push_u32_be((2835 * scale).to_u32())
+    dots.push_u32_be((2835 * scale).to_u32())
+    dots.push(1)
+    add_chunk(mut out, b"pHYs", dots)
+    let sum: u32 = 1
+    for one in strips {
+        out.push_bytes(one.chunk)
+        sum = joined_sum(sum, one.sum, one.raw)
+    }
+    let tail: Vec<u8> = [0x03, 0x00]
+    tail.push_u32_be(sum)
+    add_chunk(mut out, b"IDAT", tail)
+    add_chunk(mut out, b"IEND", b"")
+    out
+}
