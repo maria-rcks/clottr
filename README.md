@@ -60,6 +60,7 @@ A click on the small preview opens the editor. So does a picture from the menu, 
 | ⌘T | read the text in it |
 | ⌘N | add another capture |
 | ⌘P | pin it above all windows |
+| ⌥⌘P | print |
 | ⌘H | half size |
 | ⌘0, ⌘1, ⌘+, ⌘- | full size, all of it, larger, smaller |
 
@@ -69,9 +70,11 @@ A pinned picture moves when you drag it, scrolling resizes it, scrolling with Op
 
 clottr has no account and no tracking, and never uses the network. It asks for one permission, screen recording. Earlier captures are kept only if you switch that on, because a kept original still shows what you blurred.
 
+Should clottr ever crash, it writes the picture you were working on to its own folder first. The next start offers it, with its marks, and deletes the file.
+
 ## Not there yet
 
-Scrolling by itself, a hand-drawn style, pictures on top of a picture, printing, before-and-after GIFs, uploading, and `clottr://` addresses for launchers. [FEATURES.md](FEATURES.md) has the whole list.
+Scrolling by itself, a hand-drawn style, pictures on top of a picture, before-and-after GIFs, uploading, and `clottr://` addresses for launchers. [FEATURES.md](FEATURES.md) has the whole list.
 
 ## Build
 
@@ -85,7 +88,7 @@ Copy `out/mac` to the Mac. There:
 
 ```sh
 ./link.sh          # makes clottr.app, and clottr-test.app beside it
-./run.sh --test    # opens no window, about 45 seconds
+./run.sh --test    # opens no window, about a minute
 ```
 
 `blood test core` tests everything that needs no Mac. [DESIGN.md](DESIGN.md) says how clottr works.

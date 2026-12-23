@@ -14,14 +14,18 @@ On an Apple M2 with macOS 27.3, by `link.sh` and `run.sh --test`, all with hidde
 - Earlier captures reopen with their marks, and are deleted when that is switched off.
 - Colors, distances, pins, and every switch in the settings.
 - Text and QR codes are read in processes of their own, and their memory goes with them.
+- A made-up page of 5,610 lines with a header is scrolled down and up and comes out pixel by pixel.
 
 By hand: the permission question, capturing and pasting.
 
-On Linux: everything in `core`, among it joining made-up scrolling pages in about 700 uneven steps, with a header, a footer and a table of equal lines, pixel by pixel.
+On Linux: everything in `core`, among it 24,000 random editing sessions with the oddest sizes, and joining made-up scrolling pages in about 700 uneven steps, with a header, a footer and a table of equal lines, pixel by pixel.
 
 ## Not tried yet
 
-- **Scrolling captures on a Mac.** Neither the test for them nor a real page. The first try of the test ended in a crash that is fixed since.
+- **Scrolling a real page.**
+- **Surviving a crash on a Mac.** The part that writes the picture was really crashed on Linux in eight ways. The Mac's test for all of it hasn't run yet.
+- Waking up, unlocking and closing the lid.
+- Printing on paper.
 - Dragging a picture out into other apps, and opening one from Finder while clottr isn't running.
 - How pins, colors and measuring feel in the hand.
 - A second display, and one that isn't Retina.

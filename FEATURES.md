@@ -12,7 +12,7 @@ What Shottr 1.10 does according to its public pages, and what of it clottr has. 
 | **Hide and point out** | blur, pixelate and erase, blur for text only, spotlight, enlarged detail | strengths for the spotlight |
 | **Shape** | crop, turn, half size, three backdrops with round corners and shadow | other sizes, a larger canvas, own backdrops |
 | **Look closer** | text and QR codes with or without line breaks; distances between edges and a ruler to draw; colors as HEX, RGB or OKLCH, of a pixel, an area or text, with contrast by WCAG and APCA; pins that resize and turn see-through | guides |
-| **Hand on** | copying by itself, dragging out, save, save as | printing, before and after as a GIF, uploading to an address of your own |
+| **Hand on** | copying by itself, dragging out, save, save as, printing | before and after as a GIF, uploading to an address of your own |
 
 Left out on purpose: Shottr's own cloud, licences, reminders to buy, telemetry and the start window. clottr calls nobody, so it doesn't look for updates either.
 

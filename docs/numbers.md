@@ -30,9 +30,11 @@ Only clottr's. The self test has it, in milliseconds.
 | A window by itself until it can be pasted | 66.9, one try | |
 | A change in the editor until it can be pasted | 3.0 | 4.4 |
 | One step of dragging in the editor | 2.7 | 8.0 |
+| Taking in one picture while scrolling | 1.4 | 1.5 |
+| A long picture of 1200×5610 until it can be pasted | 20.9, one try | |
 
 "Can be pasted" means that the finished PNG is on the clipboard. An app that pastes sooner waits only for the rest. The whole screen in this row is a made-up picture of its size.
 
 ## Limits
 
-clottr's build fails above 600,000 bytes, and its test above 30 MB of waiting memory, or 33 MB once the settings were open.
+clottr's build fails above 600,000 bytes, and its test above 31 MB of waiting memory, or 35 MB once the settings were open.

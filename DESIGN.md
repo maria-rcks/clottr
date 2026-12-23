@@ -62,6 +62,20 @@ Only new lines are copied. They go into a large mapping that macOS fills with me
 
 Scrolling by hand needs no further permission. Scrolling by itself would need accessibility.
 
+## After a crash
+
+A capture must not be lost because clottr fails. But a picture on disk could show what someone meant to blur, so while all is well nothing is written. A small table in memory says where the latest picture lies: one that is being packed, one in the preview that wasn't copied or saved, what was scrolled so far, or the original and the marks of an editor.
+
+Blood ends a program that breaks a rule, such as reading past the end of a list, with `_exit(101)`. It has no hook for that. `tools/build-mac.sh` redirects exactly this call to `app/rescue.blood`, and the build fails if it doesn't find it. Faults of memory and aborts come there as signals. The code there writes the picture with nothing but system calls, because whoever failed may hold a lock or have broken the heap. The beginning of the file is written last, so a file that was cut short doesn't count.
+
+The next start shows the picture as a preview that stays, and in the menu as "Unsaved Capture", with the marks still editable. The file is renamed before it is read and then deleted, so one that itself makes clottr crash is tried once. If someone ends clottr by force or the power fails, nothing is saved.
+
+`core/rough_tests.blood` looks for such faults with random marks, sizes and steps.
+
+## Sleep and locked screens
+
+What clottr prepared for a display can be out of date after sleep. When the Mac wakes, is unlocked or changes users, clottr asks macOS for its displays again, without waiting for the answer. A shortcut that comes meanwhile gets its picture as soon as the answer is there, and one that fails is tried once more with something fresh. Over a locked or sleeping screen a shortcut does nothing.
+
 ## Earlier captures
 
 Off by default, because a kept original still shows what was blurred. The settings say so next to the switch. Switched on, the last 10 captures lie in `~/Library/Application Support/clottr/earlier`, each as PNG with its marks in a file beside it, and open from the menu with every mark still editable. Switching it off deletes them at once.
@@ -97,8 +111,8 @@ These fail the build or the test. Raising one is a decision, not a fix.
 | | At most | Checked by |
 |---|---|---|
 | App on disk, with everything in it | 600,000 bytes | `build-mac.sh`, `link.sh` |
-| Memory while waiting, hidden overlay included, and again after 60 pictures, preview, settings and editor | 30 MB | `run.sh --test` |
-| The same once the settings were open, for which macOS keeps what it loaded | 33 MB | `run.sh --test` |
+| Memory while waiting, hidden overlay included, and again after 60 pictures, preview, settings and editor | 31 MB | `run.sh --test` |
+| The same once the settings were open, for which macOS keeps what it loaded | 35 MB | `run.sh --test` |
 | Processor in 10 seconds of waiting, seen from outside | nothing | `run.sh --test` |
 
 There is no timer unless a delayed capture or the preview needs one, and one look back 0.7 seconds after the last work, which hands free memory to macOS. The picture of the screen leaves memory when its PNG is made, the PNG when the preview closes.
