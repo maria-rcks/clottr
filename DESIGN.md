@@ -8,6 +8,7 @@ clottr is a screenshot tool for macOS 15 and later on Apple silicon, written in 
 - `app/` talks to macOS. `sys.blood` declares every call once, the other files use them.
 - `tools/build-mac.sh` compiles for the Mac on Linux, `tools/link.sh` links and signs there.
 
+- `app/check.blood` is the self test. It is built into a program of its own from the same package with another entry, so users don't carry it. It goes by clottr's name, so both share one permission, but keeps its settings apart.
 - `draw/` draws clottr's windows into files on Linux, from the positions and colors in `core/look.blood` that the app uses too.
 
 There is no Objective-C so far. If something needs it, this page says what and why.
@@ -33,6 +34,8 @@ After each finished change, step 4 runs again for the edited picture. Closing ha
 Undo keeps whole states, but no pixels: marks are only numbers, and nothing can be forgotten. After each finished change the clipboard is claimed and filled as after a capture. Closing asks nothing.
 
 Blur and pixelate are made from one average color per square, so two texts with the same averages come out the same, and neither can be read back. Their soft edge lies outside of what they hide. The original leaves clottr only without what was hidden, and is gone when the window closes.
+
+Marks snap to the edges and middles of the picture and of other marks, and a thin line shows to what.
 
 The bar has nine places. A long press or a right click brings out the relatives of a tool, and a letter reaches each directly: V C A L R O P H T N B X E S.
 
@@ -60,6 +63,7 @@ These fail the build or the test. Raising one is a decision, not a fix.
 |---|---|---|
 | App on disk, with everything in it | 600,000 bytes | `build-mac.sh`, `link.sh` |
 | Memory while waiting, hidden overlay included, and again after 60 pictures, preview, settings and editor | 25 MB | `run.sh --test` |
+| The same once the settings were open, for which macOS keeps what it loaded | 28 MB | `run.sh --test` |
 | Processor in 10 seconds of waiting, seen from outside | nothing | `run.sh --test` |
 
 There is no timer unless a delayed capture or the preview needs one, and one look back 0.7 seconds after the last work, which hands free memory to macOS. The picture of the screen leaves memory when its PNG is made, the PNG when the preview closes.

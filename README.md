@@ -17,7 +17,20 @@ Press **⇧⌘S**, drag, and paste. The picture is on the clipboard when the mou
 | Return | the whole screen |
 | Escape | never mind |
 
-A click on the small preview opens the editor. Every finished change is on the clipboard by itself, and closing asks nothing.
+A click on the small preview opens the editor. So does a picture from the menu, the clipboard or Finder. Every finished change is on the clipboard by itself, and closing asks nothing.
+
+| In the editor | |
+|---|---|
+| Letters | tools: V C A L R O P H T N B X E S |
+| Shift | straight lines, squares |
+| Option | snap to edges in the picture |
+| Command | snap to nothing |
+| Drag the save button | the picture as a file, into another app |
+| ⌘Z, ⇧⌘Z | undo, redo |
+| ⌘S, ⇧⌘S | save, save as |
+| ⌘D, arrows, Delete | duplicate, move, remove a mark |
+| ⌘R | half size |
+| ⌘0, ⌘1, ⌘+, ⌘- | full size, all of it, larger, smaller |
 
 clottr lives in the menu bar. It asks for one permission, screen recording, and talks to nobody.
 
@@ -27,8 +40,8 @@ Compile on Linux with Blood 0.0.19 and Clang, then link on a Mac with Apple's co
 
 ```sh
 tools/build-mac.sh out/mac   # on Linux
-out/mac/link.sh              # on the Mac, makes clottr.app
-out/mac/run.sh --test        # opens nothing, about 20 seconds
+out/mac/link.sh              # on the Mac, makes clottr.app and its test program
+out/mac/run.sh --test        # opens nothing, about 30 seconds
 ```
 
 `blood test core` tests everything that needs no Mac. `draw DIR pictures` and `tools/check-png.py DIR` read 300 PNGs back with zlib.
