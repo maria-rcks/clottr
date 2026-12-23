@@ -49,7 +49,9 @@ The marks have a format of their own with a version (`core/keep.blood`). Later v
 
 ## Reading text
 
-Apple's Vision reads text and QR codes. It keeps its models in memory once they are loaded, which is more than clottr may take. So clottr starts itself a second time with `--read`, gets the text through a pipe, and what Vision took ends with that process. The waiting app never loads Vision.
+Apple's Vision reads text and QR codes. It keeps its models in memory once they are loaded, which is more than clottr may take. So clottr starts itself again with `--read`, gets the text through a pipe, and what Vision took ends with that process. The waiting app never loads Vision.
+
+Three of these look at the picture at the same time: one reads carefully, one fast, one looks for codes. A code wins, then careful text if it comes within 1.5 seconds, then fast text. On some Macs the careful model can't be loaded and never answers. Then it isn't asked again that day. For codes, Core Image takes over if Vision needs more than 0.7 seconds. After 5 seconds without anyone, clottr says that macOS can't read. Who wins is decided in `core/race.blood`.
 
 ## Look
 

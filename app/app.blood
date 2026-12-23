@@ -43,6 +43,8 @@ pub struct App {
     editors: Vec<Editor>, toasts: Vec<Toast>
     /// Jobs whose PNG is only for reading, and the window that a color is chosen for.
     to_read: Vec<u64>, coloring: u64
+    /// Pictures being read, and who read the last one.
+    reads: Vec<Reads>, read_by: Option<core.Reader>
     timer: u64, tidy_at: u64, quiet: bool, jobs: u64, finished: Option<Job>
 }
 
@@ -65,7 +67,7 @@ pub fn start(quiet: bool, board: Obj) -> App needs { Mac, std.Unsafe, objc.Block
     let a = App {
         app, hand, mail, board, panel_class: make_panel_class(), item: Obj { raw: 0 },
         prefs: load_prefs(store), hotkeys: [], screens: [], picking: false, pick: NO_PICK, found: [],
-        wanted: 0, asked: 0, last: .None, previews: [], settings: [], editors: [], toasts: [], to_read: [], coloring: 0, timer: 0, tidy_at: 0, quiet, jobs: 0, finished: .None,
+        wanted: 0, asked: 0, last: .None, previews: [], settings: [], editors: [], toasts: [], to_read: [], coloring: 0, reads: [], read_by: .None, timer: 0, tidy_at: 0, quiet, jobs: 0, finished: .None,
     }
     Mac.observe(Mac.center(Mac.center_class()), hand, Mac.sel(c"screens:"), ns("NSApplicationDidChangeScreenParametersNotification"), 0)
     if !quiet {
@@ -394,7 +396,7 @@ priv fn job_done(mut a: App, job: u64) needs { Mac, std.Unsafe } {
         k -= 1
         if a.to_read[k] == job {
             let _ = a.to_read.swap_remove(k) catch { std.NotFound {} => 0 }
-            if !start_reading(png, a.prefs.breaks, a.mail, "") { toast(mut a, "No text") }
+            read_png(mut a, png)
             Mac.release(png)
             return
         }
@@ -435,16 +437,47 @@ pub fn drop_toasts(mut a: App) needs { Mac } { while a.toasts.len() > 0 { let t 
 
 pub const NO_READING: str = "macOS can't read text at the moment"
 
-/// The recognized text goes to the clipboard, and its beginning to the screen.
-priv fn text_came(mut a: App, data: Obj) needs { Mac, std.Unsafe } {
-    if data.raw == 0 { toast(mut a, NO_READING); return }
-    let text = Mac.autorelease(Mac.init_text(Mac.alloc(Mac.string_class()), data, 4))
-    Mac.release(data)
-    let said = long_text_of(text)
-    if said.trim().is_empty() { toast(mut a, "No text"); return }
-    let _ = Mac.clear_board(a.board)
-    let _ = Mac.set_string(a.board, text, ns("public.utf8-plain-text"))
-    toast(mut a, core.short_note(said, 48))
+/// Reads the text in a picture. What comes of it goes to the clipboard, and its beginning to the screen.
+pub fn read_png(mut a: App, png: Obj) needs { Mac, std.Unsafe } {
+    // Whoever doesn't answer once is left alone for the rest of the day.
+    let careful = match Mac.saved_text(a.prefs.store, ns("careful failed")) { .Some(d) => text_of(d) != today(), .None => true }
+    match start_reads(png, a.prefs.breaks, careful, a.mail) { .Some(r) => a.reads.push(move r), .None => toast(mut a, NO_READING) }
+}
+
+priv fn today() -> str needs { Mac } { let m = moment(); "${m.year}-${m.month}-${m.day}" }
+
+priv fn reader_came(mut a: App, slot: u64) needs { Mac, std.Unsafe } {
+    let r = std.ffi.Ptr.from_raw<Reading>(slot).read()
+    Mac.free(slot)
+    for i in 0..a.reads.len() { if a.reads[i].id == r.id { hear(mut a.reads[i], r.reader, r.out, r.status); return } }
+    // Its race is over.
+    Mac.release(r.out)
+}
+
+/// Ends every race that is decided. Gives back when to look again, or zero.
+pub fn settle_reads(mut a: App) -> u64 needs { Mac, std.Unsafe } {
+    let next: u64 = 0
+    let i = a.reads.len()
+    while i > 0 {
+        i -= 1
+        let now = std.perf.now_ns()
+        let verdict = a.reads[i].race.verdict(now)
+        if verdict is .Wait { until } { if next == 0 || until < next { next = until }; continue }
+        if a.reads[i].race.careful_failed(a.reads[i].careful, now) { keep(a.prefs.store, "careful failed", today()) }
+        let text = if verdict is .Take { reader } { a.read_by = .Some(reader); text_by(a.reads[i], reader) } else { a.read_by = .None; "" }
+        let r = a.reads.swap_remove(i) catch { std.NotFound {} => { return next } }
+        end_reads(move r)
+        match verdict {
+            .Take { .. } => {
+                let _ = Mac.clear_board(a.board)
+                let _ = Mac.set_string(a.board, ns(text), ns("public.utf8-plain-text"))
+                toast(mut a, core.short_note(text, 48))
+            }
+            .Silent => toast(mut a, NO_READING)
+            _ => toast(mut a, "No text")
+        }
+    }
+    next
 }
 
 /// Opens an earlier capture with its marks, all of them still editable.
@@ -537,8 +570,7 @@ pub fn after_edit(mut a: App, i: u64, what: Outcome) needs { Mac, std.Unsafe } {
             let .Some(f) = picture_now(mut a.editors[i]) else { return }
             let png = Obj { raw: png_of_sheet(f, false, 1) }
             drop_sheet(f)
-            if png.raw == 0 || !start_reading(png, a.prefs.breaks, a.mail, "") { toast(mut a, "No text") }
-            if png.raw != 0 { Mac.release(png) }
+            if png.raw != 0 { read_png(mut a, png); Mac.release(png) }
         }
         .Changed => copy_edited(mut a, i)
         .Close => { let _ = drop_editor(mut a, i) }
@@ -752,7 +784,7 @@ pub fn read_notes(mut a: App) needs { Mac, std.Unsafe, objc.BlockRuntime } {
             }
             5 => job_done(mut a, n.value)
             6 => used(mut a, n.value)
-            8 => text_came(mut a, Obj { raw: n.value })
+            8 => reader_came(mut a, n.value)
             _ => {
                 let path = Obj { raw: n.value }
                 open_data(mut a, Mac.data_file(Mac.data_class(), path))
@@ -784,6 +816,8 @@ pub fn turn(mut a: App, until: u64) needs { Mac, std.Unsafe, objc.BlockRuntime }
     let wake = until
     if a.timer != 0 && (wake == 0 || a.timer < wake) { wake = a.timer }
     if a.previews.len() > 0 && !a.previews[0].hover && !a.quiet && (wake == 0 || a.previews[0].until < wake) { wake = a.previews[0].until }
+    let decided = settle_reads(mut a)
+    if decided != 0 && (wake == 0 || decided < wake) { wake = decided }
     if a.toasts.len() > 0 && !a.quiet && (wake == 0 || a.toasts[0].until < wake) { wake = a.toasts[0].until }
     for e in a.editors { if e.pressed is .Some(p) { if wake == 0 || p.1 < wake { wake = p.1 } } }
     if a.tidy_at != 0 && (wake == 0 || a.tidy_at < wake) { wake = a.tidy_at }
@@ -822,6 +856,7 @@ pub fn turn(mut a: App, until: u64) needs { Mac, std.Unsafe, objc.BlockRuntime }
         } else { Mac.dispatch(a.app, e) }
     }
     read_notes(mut a)
+    let _ = settle_reads(mut a)
     let after = std.perf.now_ns()
     if a.timer != 0 && after >= a.timer { a.timer = 0; shoot_now(mut a, 1) }
     if a.previews.len() > 0 && !a.quiet && !a.previews[0].hover && after >= a.previews[0].until { drop_previews(mut a) }

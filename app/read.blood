@@ -8,64 +8,81 @@ namespace clottr
 priv fn step(say: bool, from: u64, text: str) needs { std.sys.Stdio } { if say { std.sys.Stdio.eprintln("${(std.perf.now_ns() - from) / 1_000_000} ms  $text") } }
 
 @repr(C) @derive(Copy)
-priv struct Wanted { path: Obj, breaks: u64, say: u64 }
+priv struct Wanted { path: Obj, breaks: u64, say: u64, how: u64 }
 
-/// What `--read` does: reads the picture at `path`, prints the text and ends. The work happens on another
-/// thread, because parts of macOS wait for the main one.
-pub fn read_and_end(path: str, breaks: bool, say: bool) needs { Mac, std.Unsafe, std.sys.Stdio } {
+/// How the reading process ends when macOS doesn't answer in time, and when it can't do the work.
+const NO_ANSWER: i32 = 3
+const CANT: i32 = 4
+
+/// The ways to read, as `--read` names them. The last two are only for measuring.
+const WAYS: [str; 5] = ["careful", "fast", "codes", "vision", "detector"]
+
+/// What `--read PATH BREAKS WAY` does: reads the picture, prints the text and ends. The work happens on
+/// another thread, because parts of macOS wait for the main one, and because it may never come back.
+pub fn read_and_end(args: [str]) needs { Mac, std.Unsafe, std.sys.Stdio } {
+    let from = std.perf.now_ns()
+    let say = args.len() > 4
+    let how: u64 = 0
+    for i in 0..WAYS.len() { if WAYS[i] == args[3] { how = i } }
     let slot = Mac.calloc(1, std.mem.size_of<Wanted>())
-    std.ffi.MutPtr.from_raw<Wanted>(slot).write(Wanted { path: Mac.retain(ns(path)), breaks: if breaks { 1 } else { 0 }, say: if say { 1 } else { 0 } })
+    let at = std.ffi.MutPtr.from_raw<Wanted>(slot)
+    at.write(Wanted { path: Mac.retain(ns(args[1])), breaks: if args[2] == "1" { 1 } else { 0 }, say: if say { 1 } else { 0 }, how: if how == 2 { 3 } else { how } })
     Mac.run_on(Mac.work_queue(25, 0), slot, Mac.on_read())
+    if how == 2 {
+        // Codes have a second way that needs no model. It takes over if Vision hangs.
+        let _ = Mac.sleep_us(700_000)
+        let other = Mac.calloc(1, std.mem.size_of<Wanted>())
+        std.ffi.MutPtr.from_raw<Wanted>(other).write(Wanted { how: 4, ..at.read() })
+        Mac.run_on(Mac.work_queue(25, 0), other, Mac.on_read())
+    }
     // The work ends the process. If macOS doesn't answer, this does.
     let _ = Mac.sleep_s(5)
-    step(say, std.perf.now_ns() - 5_000_000_000, "macOS doesn't answer")
+    step(say, from, "macOS doesn't answer")
     Mac.leave(NO_ANSWER)
 }
-
-/// How the reading process ends when macOS doesn't answer in time.
-const NO_ANSWER: i32 = 3
 
 @c_fn("clottr_read")
 pub fn read_aside(slot: u64) {
     provide { std.sys.Host, std.Unsafe, Mac } {
         let w = std.ffi.Ptr.from_raw<Wanted>(slot).read()
-        let pool = Mac.pool_push()
-        let text = read_picture(long_text_of(w.path), w.breaks == 1, w.say == 1)
-        let _ = try std.sys.Stdio.write_out(text)
-        Mac.pool_pop(pool)
-        Mac.leave(0)
+        let _pool = Mac.pool_push()
+        let from = std.perf.now_ns()
+        let say = w.say == 1
+        let name = WAYS[w.how]
+        let status: i32 = CANT
+        if picture_at(long_text_of(w.path)) is .Some(image) {
+            step(say, from, "$name: the picture is ${Mac.image_width(image)}x${Mac.image_height(image)}")
+            let got = if w.how < 2 { text_in(image, w.breaks == 1, w.how == 1, say, from) } else if w.how == 3 { codes_in(image, say, from) } else { codes_by_detector(image) }
+            match got {
+                .Some(text) => {
+                    step(say, from, "$name: ${text.len()} bytes of text")
+                    let _ = try std.sys.Stdio.write_out(text)
+                    status = 0
+                }
+                .None => step(say, from, "$name: no result")
+            }
+        } else { step(say, from, "$name: the picture can't be read") }
+        Mac.leave(status)
     }
 }
 
-/// QR codes win over text, because whoever frames one wants its content. They are looked for first, and
-/// text only if there is none.
-priv fn read_picture(path: str, breaks: bool, say: bool) -> str needs { Mac, std.Unsafe, std.sys.Stdio } {
-    let from = std.perf.now_ns()
-    step(say, from, "reading $path")
-    if Mac.load(c"/System/Library/Frameworks/Vision.framework/Vision", 1) == 0 { step(say, from, "Vision can't be loaded"); return "" }
-    step(say, from, "Vision is loaded")
-    let .Some(data) = Mac.data_file(Mac.data_class(), ns(path)) else { step(say, from, "the picture isn't there"); return "" }
-    let .Some(source) = Mac.picture_source(data, 0) else { step(say, from, "the file isn't a picture"); return "" }
-    let .Some(image) = Mac.whole_picture(source, 0, 0) else { step(say, from, "the picture can't be read"); return "" }
-    step(say, from, "the picture is ${Mac.image_width(image)}x${Mac.image_height(image)}")
-    let codes = Mac.new(Mac.class_named(c"VNDetectBarcodesRequest"))
-    if !perform(image, codes, "codes", say, from) { return "" }
-    let found: str = ""
-    if Mac.results(codes) is .Some(list) {
-        step(say, from, "${Mac.count(list)} codes")
-        for i in 0..Mac.count(list) {
-            if Mac.payload(Mac.at(list, i)) is .Some(p) { if found.len() > 0 { found.push("\n") }; found.push(long_text_of(p)) }
-        }
-    }
-    if found.len() > 0 { return found }
-    let text = Mac.new(Mac.class_named(c"VNRecognizeTextRequest"))
-    Mac.set_care(text, 0)
-    Mac.set_correct(text, true)
-    Mac.set_any_language(text, true)
-    if !perform(image, text, "text", say, from) { return "" }
+priv fn picture_at(path: str) -> Option<Obj> needs { Mac } {
+    let .Some(data) = Mac.data_file(Mac.data_class(), ns(path)) else { return .None }
+    let .Some(source) = Mac.picture_source(data, 0) else { return .None }
+    Mac.whole_picture(source, 0, 0)
+}
+
+priv fn has_vision() -> bool needs { Mac } { Mac.load(c"/System/Library/Frameworks/Vision.framework/Vision", 1) != 0 }
+
+priv fn text_in(image: Obj, breaks: bool, fast: bool, say: bool, from: u64) -> Option<str> needs { Mac, std.Unsafe, std.sys.Stdio } {
+    if !has_vision() { return .None }
+    let request = Mac.new(Mac.class_named(c"VNRecognizeTextRequest"))
+    Mac.set_care(request, if fast { 1 } else { 0 })
+    Mac.set_correct(request, true)
+    Mac.set_any_language(request, true)
+    if !perform(image, request, "text", say, from) { return .None }
     let words: Vec<core.Word> = []
-    if Mac.results(text) is .Some(list) {
-        step(say, from, "${Mac.count(list)} pieces of text")
+    if Mac.results(request) is .Some(list) {
         for i in 0..Mac.count(list) {
             let one = Mac.at(list, i)
             let best = Mac.best_words(one, 1)
@@ -75,8 +92,31 @@ priv fn read_picture(path: str, breaks: bool, say: bool) -> str needs { Mac, std
             words.push(core.Word { text: long_text_of(Mac.word_text(Mac.at(best, 0))), x: b.x, y: 1.0 - b.y - b.h, w: b.w, h: b.h })
         }
     }
-    core.in_order(words, breaks)
+    .Some(core.in_order(words, breaks))
 }
+
+priv fn codes_in(image: Obj, say: bool, from: u64) -> Option<str> needs { Mac, std.Unsafe, std.sys.Stdio } {
+    if !has_vision() { return .None }
+    let request = Mac.new(Mac.class_named(c"VNDetectBarcodesRequest"))
+    if !perform(image, request, "codes", say, from) { return .None }
+    let out: str = ""
+    if Mac.results(request) is .Some(list) {
+        for i in 0..Mac.count(list) { if Mac.payload(Mac.at(list, i)) is .Some(p) { add_line(mut out, long_text_of(p)) } }
+    }
+    .Some(out)
+}
+
+/// QR codes only, found by Core Image without a model.
+priv fn codes_by_detector(image: Obj) -> Option<str> needs { Mac, std.Unsafe } {
+    if Mac.load(c"/System/Library/Frameworks/CoreImage.framework/CoreImage", 1) == 0 { return .None }
+    let .Some(detector) = Mac.detector(Mac.class_named(c"CIDetector"), ns("CIDetectorTypeQRCode"), 0, 0) else { return .None }
+    let list = Mac.features(detector, Mac.ci_image(Mac.class_named(c"CIImage"), image))
+    let out: str = ""
+    for i in 0..Mac.count(list) { if Mac.message(Mac.at(list, i)) is .Some(m) { add_line(mut out, long_text_of(m)) } }
+    .Some(out)
+}
+
+priv fn add_line(mut out: str, line: str) { if out.len() > 0 { out.push("\n") }; out.push(line) }
 
 priv fn perform(image: Obj, request: Obj, name: str, say: bool, from: u64) -> bool needs { Mac, std.sys.Stdio, std.Unsafe } {
     step(say, from, "looking for $name")
@@ -89,23 +129,25 @@ priv fn perform(image: Obj, request: Obj, name: str, say: bool, from: u64) -> bo
     ok
 }
 
-/// A second clottr at work. `out` is where it writes to.
+/// A second clottr at work, and what came of it. `out` is first where it writes to, then its text.
 @repr(C) @derive(Copy)
-pub struct Reading { task: Obj, out: Obj, mail: u64, path: Obj }
+pub struct Reading { id: u64, reader: u64, task: Obj, out: Obj, status: i32, mail: u64 }
 
-/// Starts reading a PNG. The answer comes as a `READ` note with the text as data, to be released.
-/// With a file to `tell`, the process writes there what it does.
-pub fn start_reading(png: Obj, breaks: bool, mail: u64, tell: str) -> bool needs { Mac, std.Unsafe } {
-    let folder = drop_folder()
-    let _ = Mac.make_folder(Mac.files(Mac.files_class()), ns(folder), true, 0, 0)
-    let path = Mac.retain(ns("$folder/reading ${std.perf.now_ns()}.png"))
-    if !Mac.write_file(png, path, false) { Mac.release(path); return false }
+/// Three readers on one picture.
+pub struct Reads { id: u64, race: core.Race, tasks: [Obj; 3], texts: [u64; 3], path: str, careful: bool }
+
+priv fn reader_of(i: u64) -> core.Reader { if i == 0 { .Careful } else if i == 1 { .Fast } else { .Codes } }
+
+/// Starts one reader. Its answer comes as a `READ` note with a `Reading` to be freed. With a file to
+/// `tell`, it writes there what it does.
+pub fn start_reader(id: u64, reader: u64, way: str, path: str, breaks: bool, mail: u64, tell: str) -> Option<Obj> needs { Mac, std.Unsafe } {
     let task = Mac.new(Mac.task_class())
     let pipe = Mac.pipe(Mac.pipe_class())
     let words = Mac.autorelease(Mac.new(Mac.array_class()))
     Mac.add(words, ns("--read"))
-    Mac.add(words, path)
+    Mac.add(words, ns(path))
     Mac.add(words, ns(if breaks { "1" } else { "0" }))
+    Mac.add(words, ns(way))
     if !tell.is_empty() {
         Mac.add(words, ns("say"))
         let _ = Mac.write_file(Mac.autorelease(Mac.new(Mac.data_class())), ns(tell), false)
@@ -114,41 +156,80 @@ pub fn start_reading(png: Obj, breaks: bool, mail: u64, tell: str) -> bool needs
     Mac.set_program(task, Mac.program(Mac.bundle(Mac.bundle_class())))
     Mac.set_words(task, words)
     Mac.set_out(task, pipe)
-    if !Mac.launch(task, 0) { Mac.release(task); Mac.release(path); return false }
+    if !Mac.launch(task, 0) { Mac.release(task); return .None }
     let slot = Mac.calloc(1, std.mem.size_of<Reading>())
-    std.ffi.MutPtr.from_raw<Reading>(slot).write(Reading { task, out: Mac.retain(Mac.pipe_end(pipe)), mail, path })
+    // One hold is the caller's, to end it early, the other one the listener's.
+    std.ffi.MutPtr.from_raw<Reading>(slot).write(Reading { id, reader, task: Mac.retain(task), out: Mac.retain(Mac.pipe_end(pipe)), status: 0, mail })
     Mac.run_on(Mac.work_queue(25, 0), slot, Mac.on_listen())
-    true
+    .Some(task)
 }
 
-/// Waits for the second clottr on a thread of macOS's, then hands its text to the main thread.
+/// Starts reading a PNG with everyone, but without the careful one if it failed earlier today.
+pub fn start_reads(png: Obj, breaks: bool, careful: bool, mail: u64) -> Option<Reads> needs { Mac, std.Unsafe } {
+    let folder = drop_folder()
+    let _ = Mac.make_folder(Mac.files(Mac.files_class()), ns(folder), true, 0, 0)
+    let id = std.perf.now_ns()
+    let path = "$folder/reading $id.png"
+    if !Mac.write_file(png, ns(path), false) { return .None }
+    let nobody = Obj { raw: 0 }
+    let r = Reads { id, race: core.Race { begun: id, careful: .Gone, fast: .Gone, codes: .Gone }, tasks: [nobody, nobody, nobody], texts: [0, 0, 0], path: path.clone(), careful }
+    for i in 0u64..3 {
+        if i == 0 && !careful { continue }
+        if start_reader(id, i, WAYS[i], path, breaks, mail, "") is .Some(t) { r.tasks[i] = t; set_said(mut r.race, i, .Waiting) }
+    }
+    .Some(r)
+}
+
+priv fn set_said(mut r: core.Race, i: u64, s: core.Said) { if i == 0 { r.careful = s } else if i == 1 { r.fast = s } else { r.codes = s } }
+
+/// Takes in what a reader sent.
+pub fn hear(mut r: Reads, i: u64, text: Obj, status: i32) needs { Mac, std.Unsafe } {
+    if status != 0 { Mac.release(text); set_said(mut r.race, i, .Gone); return }
+    r.texts[i] = text.raw
+    set_said(mut r.race, i, .Text(string_of(text).trim().is_empty()))
+}
+
+pub fn string_of(data: Obj) -> str needs { Mac, std.Unsafe } { long_text_of(Mac.autorelease(Mac.init_text(Mac.alloc(Mac.string_class()), data, 4))) }
+
+/// The text of the one who won.
+pub fn text_by(r: Reads, who: core.Reader) -> str needs { Mac, std.Unsafe } {
+    for i in 0u64..3 { if reader_of(i) == who && r.texts[i] != 0 { return string_of(Obj { raw: r.texts[i] }) } }
+    ""
+}
+
+/// Ends whoever still reads, and deletes the picture.
+pub fn end_reads(move r: Reads) needs { Mac } {
+    for i in 0u64..3 {
+        if r.tasks[i].raw != 0 {
+            if Mac.is_running(r.tasks[i]) { Mac.end_task(r.tasks[i]) }
+            Mac.release(r.tasks[i])
+        }
+        if r.texts[i] != 0 { Mac.release(Obj { raw: r.texts[i] }) }
+    }
+    let _ = Mac.remove_file(Mac.files(Mac.files_class()), ns(r.path), 0)
+}
+
+/// Waits for one reader on a thread of macOS's, then hands its text to the main thread.
 @c_fn("clottr_listen")
 pub fn listen_to(slot: u64) {
     provide { std.Unsafe, Mac } {
         let pool = Mac.pool_push()
         defer Mac.pool_pop(pool)
-        let r = std.ffi.Ptr.from_raw<Reading>(slot).read()
+        let at = std.ffi.MutPtr.from_raw<Reading>(slot)
+        let r = at.read()
         let text = Mac.retain(Mac.read_to_end(r.out))
         Mac.wait_exit(r.task)
-        let _ = Mac.remove_file(Mac.files(Mac.files_class()), r.path, 0)
-        Mac.release(r.path)
-        // Without an answer there is no text, not even an empty one.
-        if Mac.exit_status(r.task) == NO_ANSWER { Mac.release(text); text = Obj { raw: 0 } }
+        // One that was ended by a signal counts as gone, too.
+        let status = if Mac.exit_reason(r.task) == 1 { Mac.exit_status(r.task) } else { NO_ANSWER }
         Mac.release(r.task)
-        std.ffi.MutPtr.from_raw<Reading>(slot).write(Reading { out: text, ..r })
         Mac.release(r.out)
+        at.write(Reading { out: text, status, ..r })
         Mac.run_on(Obj { raw: Mac.main_queue().raw() }, slot, Mac.on_heard())
     }
 }
 
 @c_fn("clottr_heard")
-pub fn heard(slot: u64) {
-    provide { std.Unsafe, Mac } {
-        let r = std.ffi.Ptr.from_raw<Reading>(slot).read()
-        Mac.free(slot)
-        push(r.mail, READ, r.out.raw)
-    }
-}
+pub fn heard(slot: u64) { provide { std.Unsafe, Mac } { push(std.ffi.Ptr.from_raw<Reading>(slot).read().mail, READ, slot) } }
 
 /// A short line at the bottom of the screen that goes by itself.
 pub struct Toast { panel: Obj, until: u64 }

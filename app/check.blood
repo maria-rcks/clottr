@@ -426,7 +426,21 @@ priv fn written(text: str) -> Option<Sheet> needs { Mac, std.Unsafe } {
     .Some(s)
 }
 
-/// Reads through the second process, as the app does, and expects the result on the test's clipboard.
+/// How long the two ways to codes take by themselves, and both ways to text, in the words of the process.
+priv fn time_ways(mut a: App, path: str, ways: [str]) needs { std.sys.Stdio, Mac, std.Unsafe, objc.BlockRuntime } {
+    for way in ways {
+        let pool = Mac.pool_push()
+        defer Mac.pool_pop(pool)
+        let from = std.perf.now_ns()
+        let .Some(task) = start_reader(1, 0, way, path, true, a.mail, "/tmp/clottr-reading.txt") else { tell("$way doesn't start"); continue }
+        while Mac.is_running(task) && std.perf.now_ns() < from + 6_000_000_000 { rest(mut a, 10_000_000) }
+        tell("$way by itself: ${ms(std.perf.now_ns() - from)} from start to end, status ${if Mac.is_running(task) { 99 } else { Mac.exit_status(task) }}")
+        Mac.release(task)
+        if Mac.data_file(Mac.data_class(), ns("/tmp/clottr-reading.txt")) is .Some(d) { for line in string_of(d).split("\n") { if !line.trim().is_empty() { tell("  $line") } } }
+    }
+}
+
+/// Reads through the other processes, as the app does, and expects the result on the test's clipboard.
 priv fn check_reading(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, objc.BlockRuntime } {
     let failed: u64 = 0
     let before = memory_now()
@@ -437,30 +451,28 @@ priv fn check_reading(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe,
         let .Some(s) = written(text) else { return say(false, "memory for the text") }
         let png = Obj { raw: png_of_sheet(s, false, 2) }
         drop_sheet(s)
-        let from = std.perf.now_ns()
-        let started = start_reading(png, breaks, a.mail, "/tmp/clottr-reading.txt")
-        Mac.release(png)
+        a.prefs.breaks = breaks
         drop_toasts(mut a)
-        let end = from + 15_000_000_000
-        while started && a.toasts.len() == 0 && std.perf.now_ns() < end { turn(mut a, end) }
+        let from = std.perf.now_ns()
+        read_png(mut a, png)
+        let end = from + 8_000_000_000
+        while a.toasts.len() == 0 && std.perf.now_ns() < end { turn(mut a, end) }
         let took = std.perf.now_ns() - from
         let got = match Mac.string_for(a.board, ns("public.utf8-plain-text")) { .Some(t) => long_text_of(t), .None => "" }
-        failed += say(got == want, "$name in ${ms(took)}${if got == want { "" } else { ": expected \"$want\", got \"$got\"" }}")
-        let answered = a.toasts.len() > 0
-        if answered && got.is_empty() && took > 4_000_000_000 {
-            drop_toasts(mut a)
-            failed += say(took < 6_500_000_000, "macOS doesn't read text here, and clottr says so after ${ms(took)}")
-            break
-        }
+        let by = match a.read_by { .Some(r) => match r { .Careful => "the careful reader", .Fast => "the fast one", .Codes => "the one for codes" }, .None => "nobody" }
+        failed += say(got == want, "$name in ${ms(took)} by $by${if got == want { "" } else { ": expected \"$want\", got \"$got\"" }}")
         drop_toasts(mut a)
-        if got != want {
-            // What the second process told about itself.
-            tell("started: $started, answered: $answered. It says:")
-            if Mac.data_file(Mac.data_class(), ns("/tmp/clottr-reading.txt")) is .Some(d) { for line in long_text_of(Mac.autorelease(Mac.init_text(Mac.alloc(Mac.string_class()), d, 4))).split("\n") { tell("  $line") } }
+        // Each way by itself, once with text and once with a code.
+        if breaks {
+            let path = "/tmp/clottr-reading.png"
+            let _ = Mac.write_file(png, ns(path), false)
+            if text.is_empty() { time_ways(mut a, path, ["vision", "detector"]) } else { time_ways(mut a, path, ["fast"]) }
+            let _ = Mac.remove_file(Mac.files(Mac.files_class()), ns(path), 0)
         }
-        // If the first one hangs, the others would only hang as well.
-        if !answered { break }
+        Mac.release(png)
     }
+    tell("the careful one ${if Mac.saved_text(a.prefs.store, ns("careful failed")) is .Some(_) { "didn't answer in time and rests for today" } else { "answers in time" }}")
+    let _ = Mac.remove_file(Mac.files(Mac.files_class()), ns("/tmp/clottr-reading.txt"), 0)
     rest(mut a, 800_000_000)
     let after = memory_now()
     failed + say(after <= before + 1_000_000, "${mb(before)} MB before reading, ${mb(after)} MB after, at most 1 MB more")

@@ -6,7 +6,7 @@ set -eu
 cd "$(dirname "$0")"
 frameworks="$(printf -- '-framework %s ' AppKit Carbon CoreGraphics CoreMedia CoreText CoreVideo ImageIO IOSurface QuartzCore ScreenCaptureKit ServiceManagement VideoToolbox)"
 # clottr loads Vision only when it reads text, so it isn't among the frameworks above.
-clang -mmacosx-version-min=15.0 messages.m $frameworks -framework Foundation -framework Vision -o messages
+clang -mmacosx-version-min=15.0 messages.m $frameworks -framework Foundation -framework Vision -framework CoreImage -o messages
 ./messages messages.txt
 
 # The requirement names the app instead of this one build, so that macOS can recognise the next build.

@@ -311,7 +311,15 @@ pub shareable extern service Mac {
     fn load(path: std.ffi.CStr, how: i32) -> u64 = "dlopen" // address: result
     fn class_named(name: std.ffi.CStr) -> Obj = "objc_getClass"
     @c_symbol("clottr_read") fn on_read() -> std.ffi.CFn<fn(u64) -> ()>
+    fn sleep_us(us: u32) -> i32 = "usleep"
     fn sleep_s(seconds: u32) -> u32 = "sleep"
+    @objc("detectorOfType:context:options:") fn detector(cls: Obj, kind: Obj, context: u64, options: u64) -> Option<Obj> // +CIDetector
+    @objc("imageWithCGImage:") fn ci_image(cls: Obj, image: Obj) -> Obj // +CIImage
+    @objc("featuresInImage:") fn features(d: Obj, image: Obj) -> Obj // -CIDetector
+    @objc("messageString") fn message(f: Obj) -> Option<Obj> // -CIQRCodeFeature
+    @objc("isRunning") fn is_running(t: Obj) -> bool // -NSTask
+    @objc("terminate") fn end_task(t: Obj) // -NSTask
+    @objc("terminationReason") fn exit_reason(t: Obj) -> i64 // -NSTask
     @objc("terminationStatus") fn exit_status(t: Obj) -> i32 // -NSTask
     fn leave(status: i32) = "_exit"
     @objc_class("NSFileHandle") fn file_class() -> Obj
