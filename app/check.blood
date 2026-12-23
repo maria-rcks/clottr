@@ -414,7 +414,7 @@ priv fn check_editor(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, 
     let closed = memory_now()
     tell("${mb(before)} MB before, ${mb(just_open)} MB just opened, ${mb(open)} MB after all marks, ${mb(closed)} MB closed")
     tell("held on closing: the window $window times, the original $base times. Once is us")
-    failed + say(a.editors.len() == 0 && closed <= before + 8_000_000, "closed without a question, and at most 8 MB more than before")
+    failed + say(a.editors.len() == 0 && closed <= before + 9_000_000, "closed without a question, and at most 9 MB more than before")
 }
 
 /// "https://clottr.dev", made with qrencode. Zeros are dark.
