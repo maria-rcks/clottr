@@ -1,0 +1,179 @@
+/// Turns the original picture and a list of marks into pixels. The same function fills the screen, the
+/// clipboard and the file, so nothing looks different after pasting.
+namespace core
+
+/// How dark a spotlight makes the rest, out of 256.
+const SHADE: u32 = 140
+
+@inline
+priv fn mix(under: u32, over: u32, cover: u32) -> u32 {
+    // `cover` runs from 0 to 256. Two channels are mixed at a time.
+    let keep = 256 - cover
+    let rb = ((under & 0xff_00ff) * keep + (over & 0xff_00ff) * cover) >> 8
+    let g = ((under & 0x00_ff00) * keep + (over & 0x00_ff00) * cover) >> 8
+    (under & 0xff00_0000) | (rb & 0xff_00ff) | (g & 0x00_ff00)
+}
+
+@inline
+priv fn cover_at(d: f32) -> u32 { if d <= -0.5 { 256 } else if d >= 0.5 { 0 } else { ((0.5 - d) * 256.0).to_u32() } }
+
+/// Black or white, whichever reads better on `c`.
+pub fn ink_on(c: u32) -> u32 {
+    let light = ((c >> 16) & 255) * 299 + ((c >> 8) & 255) * 587 + (c & 255) * 114
+    if light > 160_000 { 0x000000 } else { 0xffffff }
+}
+
+/// The average color of a part of the original.
+priv fn average(px: [u32], s: Shape, a: Area) -> u32 {
+    let r: u64 = 0
+    let g: u64 = 0
+    let b: u64 = 0
+    for y in a.y..a.bottom() { for p in px[y.to_u64() * s.row + a.x.to_u64()..y.to_u64() * s.row + a.right().to_u64()] {
+        r += ((p >> 16) & 255).to_u64()
+        g += ((p >> 8) & 255).to_u64()
+        b += (p & 255).to_u64()
+    } }
+    let n = (a.w * a.h).to_u64()
+    if n == 0 { return 0 }
+    0xff00_0000 | ((r / n) << 16 | (g / n) << 8 | b / n).to_u32()
+}
+
+/// Squares of one color. Their size depends on the mark alone, so no trace of what was there is left
+/// but one average per square.
+priv fn pixelate(px: [u32], s: Shape, mut out: [u32], view: Area, a: Area, cell: i64) {
+    let y = a.y
+    while y < a.bottom() {
+        let x = a.x
+        while x < a.right() {
+            let square = Area { x, y, w: cell, h: cell }.within(a)
+            let seen = square.within(view)
+            if !seen.is_empty() {
+                let c = average(px, s, square)
+                for v in seen.y..seen.bottom() { for u in seen.x..seen.right() { out[((v - view.y) * view.w + u - view.x).to_u64()] = c } }
+            }
+            x += cell
+        }
+        y += cell
+    }
+}
+
+/// Smooth instead of square, made from the same averages, so it gives away no more than they do.
+priv fn blur(px: [u32], s: Shape, mut out: [u32], view: Area, a: Area, cell: i64) {
+    let cols = ((a.w + cell - 1) / cell + 2).to_u64()
+    let rows = ((a.h + cell - 1) / cell + 2).to_u64()
+    let grid: Vec<u32> = Vec.with_capacity(cols * rows)
+    for j in 0..rows { for i in 0..cols {
+        let gx = std.num.clamp<i64>(i.to_i64() - 1, 0, (a.w - 1) / cell)
+        let gy = std.num.clamp<i64>(j.to_i64() - 1, 0, (a.h - 1) / cell)
+        grid.push(average(px, s, Area { x: a.x + gx * cell, y: a.y + gy * cell, w: cell, h: cell }.within(a)))
+    } }
+    let seen = a.within(view)
+    for v in seen.y..seen.bottom() {
+        // Between the middles of four squares.
+        let fy = v - a.y + cell / 2
+        let j = (fy / cell).to_u64()
+        let ky = ((fy % cell) * 256 / cell).to_u32()
+        for u in seen.x..seen.right() {
+            let fx = u - a.x + cell / 2
+            let i = (fx / cell).to_u64()
+            let kx = ((fx % cell) * 256 / cell).to_u32()
+            let top = mix(grid[j * cols + i], grid[j * cols + i + 1], kx)
+            let low = mix(grid[(j + 1) * cols + i], grid[(j + 1) * cols + i + 1], kx)
+            out[((v - view.y) * view.w + u - view.x).to_u64()] = mix(top, low, ky)
+        }
+    }
+}
+
+/// Fills an area with what surrounds it: each pixel takes from the four sides, the nearest most.
+priv fn erase(px: [u32], s: Shape, mut out: [u32], view: Area, a: Area) {
+    let seen = a.within(view)
+    let all = s.area()
+    for v in seen.y..seen.bottom() { for u in seen.x..seen.right() {
+        let r: u64 = 0
+        let g: u64 = 0
+        let b: u64 = 0
+        let sum: u64 = 0
+        for side in 0..4 {
+            let (x, y, far) = match side {
+                0 => (a.x - 1, v, u - a.x + 1)
+                1 => (a.right(), v, a.right() - u)
+                2 => (u, a.y - 1, v - a.y + 1)
+                _ => (u, a.bottom(), a.bottom() - v)
+            }
+            if !all.has(Point { x, y }) { continue }
+            let p = px[y.to_u64() * s.row + x.to_u64()]
+            let near = 65536 / (far * far).to_u64() + 1
+            r += ((p >> 16) & 255).to_u64() * near
+            g += ((p >> 8) & 255).to_u64() * near
+            b += (p & 255).to_u64() * near
+            sum += near
+        }
+        if sum > 0 { out[((v - view.y) * view.w + u - view.x).to_u64()] = 0xff00_0000 | ((r / sum) << 16 | (g / sum) << 8 | b / sum).to_u32() }
+    } }
+}
+
+/// How large the squares of blur and pixelate are.
+priv fn cell_of(m: Mark) -> i64 { std.num.max<i64>(6, (m.size * 3.0).to_i64()) }
+
+priv fn stamp(mut out: [u32], view: Area, l: Letters, x: i64, y: i64, color: u32) {
+    let seen = Area { x, y, w: l.w.to_i64(), h: l.h.to_i64() }.within(view)
+    for v in seen.y..seen.bottom() { for u in seen.x..seen.right() {
+        let c = l.cover[(v - y).to_u64() * l.w + (u - x).to_u64()].to_u32()
+        if c > 0 { let at = ((v - view.y) * view.w + u - view.x).to_u64(); out[at] = mix(out[at], color, c + (c >> 7)) }
+    } }
+}
+
+priv fn draw(mut out: [u32], view: Area, m: Mark) {
+    if m.kind is .Text { stamp(mut out, view, m.letters, m.a.x.floor().to_i64(), m.a.y.floor().to_i64(), m.color); return }
+    let seen = m.reach().within(view)
+    if seen.is_empty() { return }
+    let course = m.course()
+    for v in seen.y..seen.bottom() { for u in seen.x..seen.right() {
+        let c = cover_at(m.distance(course, Pt { x: u.to_f32() + 0.5, y: v.to_f32() + 0.5 }))
+        if c == 0 { continue }
+        let at = ((v - view.y) * view.w + u - view.x).to_u64()
+        let p = out[at]
+        // A marker darkens like ink on paper, so text under it stays readable.
+        out[at] = if m.kind is .Marker {
+            let r = ((p >> 16) & 255) * ((m.color >> 16) & 255) / 255
+            let g = ((p >> 8) & 255) * ((m.color >> 8) & 255) / 255
+            let b = (p & 255) * (m.color & 255) / 255
+            mix(p, r << 16 | g << 8 | b, c)
+        } else { mix(p, m.color, c) }
+    } }
+    if m.kind is .Step { stamp(mut out, view, m.letters, (m.a.x - m.letters.w.to_f32() / 2.0).round().to_i64(), (m.a.y - m.letters.h.to_f32() / 2.0).round().to_i64(), ink_on(m.color)) }
+}
+
+/// The part `view` of the picture with all its marks, line by line without gaps.
+pub fn painted(px: [u32], s: Shape, marks: [Mark], view: Area) -> Vec<u32> {
+    let view = view.within(s.area())
+    let out: Vec<u32> = Vec.with_capacity((view.w * view.h).to_u64())
+    for y in view.y..view.bottom() {
+        let at = y.to_u64() * s.row + view.x.to_u64()
+        for p in px[at..at + view.w.to_u64()] { out.push(p) }
+    }
+    if view.is_empty() { return out }
+    let lit = false
+    for m in marks {
+        let a = m.covered(s.area())
+        if m.kind is .Spotlight { lit = true }
+        if !m.kind.is_effect() || a.within(view).is_empty() { continue }
+        match m.kind {
+            .Pixelate => pixelate(px, s, mut out, view, a, cell_of(m))
+            .Blur => blur(px, s, mut out, view, a, cell_of(m))
+            _ => erase(px, s, mut out, view, a)
+        }
+    }
+    if lit {
+        // Several spotlights add up. What none of them reaches gets dark.
+        for v in view.y..view.bottom() { for u in view.x..view.right() {
+            let near: f32 = 1000000.0
+            for m in marks { if m.kind is .Spotlight { near = less(near, to_box(Pt { x: u.to_f32() + 0.5, y: v.to_f32() + 0.5 }, m.a, m.b, 8.0)) } }
+            let dark = (256 - cover_at(near)) * SHADE / 256
+            let at = ((v - view.y) * view.w + u - view.x).to_u64()
+            if dark > 0 { out[at] = mix(out[at], 0, dark) }
+        } }
+    }
+    for m in marks { if !m.kind.is_effect() && !(m.kind is .Spotlight) { draw(mut out, view, m) } }
+    out
+}

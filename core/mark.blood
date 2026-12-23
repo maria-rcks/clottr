@@ -1,0 +1,214 @@
+/// What can be drawn on a picture. A mark is only numbers, so every one can be changed and undone later.
+/// Places are pixels of the original picture.
+namespace core
+
+@derive(Copy, Eq, Show)
+pub struct Pt { pub x: f32, pub y: f32 }
+
+@derive(Copy, Eq, Show)
+pub enum Kind { Arrow, Line, Box, Circle, Pen, Marker, Text, Step, Blur, Pixelate, Erase, Spotlight }
+
+/// Letters as coverage, 0 to 255 per pixel. The Mac draws them, `core` colors them.
+@derive(Eq)
+pub struct Letters { pub w: u64, pub h: u64, pub cover: Vec<u8> }
+
+@derive(Eq)
+pub struct Mark {
+    pub kind: Kind
+    /// Start and end of a line, two opposite corners of anything else.
+    pub a: Pt, pub b: Pt
+    /// How far the middle of a line is pulled aside, zero for straight.
+    pub bend: Pt
+    pub color: u32
+    /// Thickness of lines, height of letters, radius of a step.
+    pub size: f32
+    pub filled: bool
+    /// The number in a step.
+    pub number: u32
+    pub text: str
+    pub letters: Letters
+    /// The path of pen and marker.
+    pub path: Vec<Pt>
+}
+
+pub fn Mark.new(kind: Kind, a: Pt, color: u32, size: f32) -> Mark {
+    Mark { kind, a, b: a, bend: Pt { x: 0.0, y: 0.0 }, color, size, filled: false, number: 0, text: "", letters: Letters { w: 0, h: 0, cover: [] }, path: if kind is .Pen | .Marker { [a] } else { [] } }
+}
+
+/// Changes pixels of the original instead of drawing over them.
+pub fn Kind.is_effect(k: Kind) -> bool { k is .Blur | .Pixelate | .Erase }
+
+priv fn less(a: f32, b: f32) -> f32 { if a < b { a } else { b } }
+priv fn more(a: f32, b: f32) -> f32 { if a > b { a } else { b } }
+priv fn length(x: f32, y: f32) -> f32 { std.f32.sqrt(x * x + y * y) }
+
+/// Distance from `p` to the line from `a` to `b`.
+@inline
+priv fn to_line(p: Pt, a: Pt, b: Pt) -> f32 {
+    let dx = b.x - a.x
+    let dy = b.y - a.y
+    let l = dx * dx + dy * dy
+    let t = if l == 0.0 { 0.0 } else { less(1.0, more(0.0, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l)) }
+    length(p.x - a.x - t * dx, p.y - a.y - t * dy)
+}
+
+/// Distance to a rectangle with round corners, negative inside.
+@inline
+pub fn to_box(p: Pt, a: Pt, b: Pt, radius: f32) -> f32 {
+    let cx = (a.x + b.x) / 2.0
+    let cy = (a.y + b.y) / 2.0
+    let hw = more(a.x, b.x) - cx
+    let hh = more(a.y, b.y) - cy
+    let r = less(radius, less(hw, hh))
+    let x = (if p.x > cx { p.x - cx } else { cx - p.x }) - hw + r
+    let y = (if p.y > cy { p.y - cy } else { cy - p.y }) - hh + r
+    length(more(x, 0.0), more(y, 0.0)) + less(more(x, y), 0.0) - r
+}
+
+/// Close to the distance to an ellipse, exact enough for an even stroke.
+@inline
+priv fn to_circle(p: Pt, a: Pt, b: Pt) -> f32 {
+    let rx = more(0.5, (more(a.x, b.x) - less(a.x, b.x)) / 2.0)
+    let ry = more(0.5, (more(a.y, b.y) - less(a.y, b.y)) / 2.0)
+    let x = p.x - (a.x + b.x) / 2.0
+    let y = p.y - (a.y + b.y) / 2.0
+    let k = length(x / rx, y / ry)
+    if k == 0.0 { return -less(rx, ry) }
+    let g = length(x / (rx * rx), y / (ry * ry))
+    k * (k - 1.0) / g
+}
+
+/// How far `p` is outside the edge from `a` to `b`, seen in the direction the edge turns.
+@inline
+priv fn past(p: Pt, a: Pt, b: Pt) -> f32 {
+    let dx = b.x - a.x
+    let dy = b.y - a.y
+    let l = length(dx, dy)
+    if l == 0.0 { return 0.0 }
+    ((p.x - a.x) * dy - (p.y - a.y) * dx) / l
+}
+
+/// Distance to a triangle, negative inside.
+@inline
+priv fn to_triangle(p: Pt, a: Pt, b: Pt, c: Pt) -> f32 {
+    let one = more(past(p, a, b), more(past(p, b, c), past(p, c, a)))
+    let other = more(past(p, b, a), more(past(p, c, b), past(p, a, c)))
+    less(one, other)
+}
+
+const BENDS: u64 = 24
+
+/// The points a line runs through: two for a straight one.
+pub fn Mark.course(m: Mark) -> Vec<Pt> {
+    if m.kind is .Pen | .Marker { return m.path.clone() }
+    if m.bend.x == 0.0 && m.bend.y == 0.0 { return [m.a, m.b] }
+    // The curve passes through the pulled middle.
+    let cx = (m.a.x + m.b.x) / 2.0 + 2.0 * m.bend.x
+    let cy = (m.a.y + m.b.y) / 2.0 + 2.0 * m.bend.y
+    let out: Vec<Pt> = []
+    for i in 0..=BENDS {
+        let t = i.to_f32() / BENDS.to_f32()
+        let s = 1.0 - t
+        out.push(Pt { x: s * s * m.a.x + 2.0 * s * t * cx + t * t * m.b.x, y: s * s * m.a.y + 2.0 * s * t * cy + t * t * m.b.y })
+    }
+    out
+}
+
+/// An arrow's head: its tip and the two corners behind.
+pub fn Mark.head(m: Mark, course: [Pt]) -> (Pt, Pt, Pt) {
+    let tip = m.b
+    let from = course[course.len() - 2]
+    let l = more(0.001, length(tip.x - from.x, tip.y - from.y))
+    let ux = (tip.x - from.x) / l
+    let uy = (tip.y - from.y) / l
+    let long = m.size * 3.6 + 4.0
+    let wide = m.size * 1.7 + 2.0
+    let bx = tip.x - ux * long
+    let by = tip.y - uy * long
+    (tip, Pt { x: bx - uy * wide, y: by + ux * wide }, Pt { x: bx + uy * wide, y: by - ux * wide })
+}
+
+/// Distance from `p` to what the mark paints, negative inside. `course` is `m.course()`.
+pub fn Mark.distance(m: Mark, course: [Pt], p: Pt) -> f32 {
+    match m.kind {
+        .Line | .Pen | .Marker | .Arrow => {
+            let far: f32 = 1000000.0
+            if course.len() == 1 { far = length(p.x - course[0].x, p.y - course[0].y) }
+            for i in 1..course.len() { far = less(far, to_line(p, course[i - 1], course[i])) }
+            far -= m.size / 2.0
+            if m.kind is .Arrow {
+                let (t, l, r) = m.head(course)
+                // The line ends inside the head, or its round end would blunt the tip.
+                let back = Pt { x: (l.x + r.x) / 2.0, y: (l.y + r.y) / 2.0 }
+                let ahead = ((p.x - back.x) * (t.x - back.x) + (p.y - back.y) * (t.y - back.y)) / more(0.001, length(t.x - back.x, t.y - back.y))
+                far = less(more(far, ahead - 1.0), to_triangle(p, t, l, r))
+            }
+            far
+        }
+        .Box => { let d = to_box(p, m.a, m.b, m.size); if m.filled { d } else { (if d < 0.0 { -d } else { d }) - m.size / 2.0 } }
+        .Circle => { let d = to_circle(p, m.a, m.b); if m.filled { d } else { (if d < 0.0 { -d } else { d }) - m.size / 2.0 } }
+        .Step => length(p.x - m.a.x, p.y - m.a.y) - m.size
+        _ => to_box(p, m.a, m.b, 0.0)
+    }
+}
+
+/// The pixels a mark can touch.
+pub fn Mark.reach(m: Mark) -> Area {
+    let x0 = less(m.a.x, m.b.x)
+    let y0 = less(m.a.y, m.b.y)
+    let x1 = more(m.a.x, m.b.x)
+    let y1 = more(m.a.y, m.b.y)
+    for p in m.course() { x0 = less(x0, p.x); y0 = less(y0, p.y); x1 = more(x1, p.x); y1 = more(y1, p.y) }
+    let edge: f32 = match m.kind {
+        .Arrow => m.size * 4.0 + 6.0
+        .Step => m.size + 2.0
+        .Text | .Blur | .Pixelate | .Erase | .Spotlight => 1.0
+        _ => m.size / 2.0 + 2.0
+    }
+    let left = (x0 - edge).floor().to_i64()
+    let top = (y0 - edge).floor().to_i64()
+    Area { x: left, y: top, w: (x1 + edge).ceil().to_i64() - left, h: (y1 + edge).ceil().to_i64() - top }
+}
+
+/// The two corners as whole pixels inside `limit`, for marks that cover an area.
+pub fn Mark.covered(m: Mark, limit: Area) -> Area {
+    let x = less(m.a.x, m.b.x).floor().to_i64()
+    let y = less(m.a.y, m.b.y).floor().to_i64()
+    Area { x, y, w: more(m.a.x, m.b.x).ceil().to_i64() - x, h: more(m.a.y, m.b.y).ceil().to_i64() - y }.within(limit)
+}
+
+pub fn Mark.shifted(m: Mark, dx: f32, dy: f32) -> Mark {
+    let out = m.clone()
+    out.a = Pt { x: m.a.x + dx, y: m.a.y + dy }
+    out.b = Pt { x: m.b.x + dx, y: m.b.y + dy }
+    for i in 0..out.path.len() { out.path[i] = Pt { x: m.path[i].x + dx, y: m.path[i].y + dy } }
+    out
+}
+
+/// Whether a click at `p` means this mark. `slack` makes thin lines easier to hit.
+pub fn Mark.hit(m: Mark, p: Pt, slack: f32) -> bool { m.distance(m.course(), p) <= slack }
+
+/// Points that change the mark when dragged: ends and middle of lines, corners of the rest.
+pub fn Mark.handles(m: Mark) -> Vec<Pt> {
+    match m.kind {
+        .Arrow | .Line => [m.a, m.b, Pt { x: (m.a.x + m.b.x) / 2.0 + m.bend.x, y: (m.a.y + m.b.y) / 2.0 + m.bend.y }]
+        .Pen | .Marker | .Step | .Text => []
+        _ => [m.a, m.b, Pt { x: m.a.x, y: m.b.y }, Pt { x: m.b.x, y: m.a.y }]
+    }
+}
+
+/// The mark after dragging handle `i` to `p`.
+pub fn Mark.pulled(m: Mark, i: u64, p: Pt) -> Mark {
+    let out = m.clone()
+    let line = m.kind is .Arrow | .Line
+    if i == 0 { out.a = p }
+    if i == 1 { out.b = p }
+    if i == 2 && line {
+        let bend = Pt { x: p.x - (m.a.x + m.b.x) / 2.0, y: p.y - (m.a.y + m.b.y) / 2.0 }
+        // Nearly straight becomes straight.
+        out.bend = if length(bend.x, bend.y) < 4.0 { Pt { x: 0.0, y: 0.0 } } else { bend }
+    }
+    if i == 2 && !line { out.a = Pt { x: p.x, y: m.a.y }; out.b = Pt { x: m.b.x, y: p.y } }
+    if i == 3 { out.b = Pt { x: p.x, y: m.b.y }; out.a = Pt { x: m.a.x, y: p.y } }
+    out
+}

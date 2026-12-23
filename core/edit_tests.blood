@@ -1,0 +1,116 @@
+namespace core
+
+priv fn plain(w: u64, h: u64, c: u32) -> Edit { Edit.open(Vec.filled(w * h, c), Shape { w, h, row: w }) }
+priv fn at(f: Framed, x: u64, y: u64) -> u32 { f.px[y * f.shape.row + x] & 0xff_ffff }
+priv fn pt(x: f32, y: f32) -> Pt { Pt { x, y } }
+
+priv fn drawn(kind: Kind, a: Pt, b: Pt, size: f32) -> Mark { let m = Mark.new(kind, a, 0xe51732, size); m.b = b; m }
+
+test "shapes cover what they should and nothing else" {
+    let e = plain(200, 200, 0xffff_ffff)
+    e.now.marks.push(drawn(.Line, pt(20.0, 100.0), pt(180.0, 100.0), 6.0))
+    e.now.marks.push(drawn(.Box, pt(20.0, 20.0), pt(80.0, 60.0), 4.0))
+    e.now.marks.push(drawn(.Circle, pt(120.0, 20.0), pt(180.0, 60.0), 4.0))
+    let f = e.finished()
+    assert at(f, 100, 100) == 0xe51732 && at(f, 100, 106) == 0xffffff && at(f, 10, 100) == 0xffffff
+    assert at(f, 50, 20) == 0xe51732 && at(f, 50, 40) == 0xffffff
+    assert at(f, 150, 20) == 0xe51732 && at(f, 150, 40) == 0xffffff && at(f, 121, 21) == 0xffffff
+}
+
+test "an arrow has its tip at its end, whichever way it points" {
+    for (x, y) in [(170.0f32, 100.0f32), (30.0, 100.0), (100.0, 170.0), (100.0, 30.0), (150.0, 150.0)] {
+        let m = drawn(.Arrow, pt(100.0, 100.0), pt(x, y), 6.0)
+        let course = m.course()
+        let k: f32 = 0.9
+        assert m.distance(course, pt(100.0 + (x - 100.0) * k, 100.0 + (y - 100.0) * k)) < 0.0
+        assert m.distance(course, pt(100.0 + (x - 100.0) * 1.1, 100.0 + (y - 100.0) * 1.1)) > 0.0
+        assert m.reach().has(Point { x: x.to_i64(), y: y.to_i64() })
+    }
+}
+
+test "drawing in tiles gives the same pixels as drawing at once" {
+    let e = plain(300, 220, 0xff30_5070)
+    for i in 0u64..e.px.len() { e.px[i] = 0xff00_0000 | (i * 7919 % 16777216).to_u32() }
+    let bent = drawn(.Arrow, pt(20.0, 30.0), pt(260.0, 190.0), 8.0)
+    bent.bend = pt(30.0, -40.0)
+    e.now.marks.push(move bent)
+    e.now.marks.push(drawn(.Blur, pt(40.0, 40.0), pt(170.0, 140.0), 5.0))
+    e.now.marks.push(drawn(.Pixelate, pt(150.0, 100.0), pt(290.0, 210.0), 4.0))
+    e.now.marks.push(drawn(.Erase, pt(10.0, 150.0), pt(90.0, 200.0), 4.0))
+    e.now.marks.push(drawn(.Spotlight, pt(30.0, 20.0), pt(250.0, 180.0), 4.0))
+    let whole = painted(e.px, e.shape, e.now.marks, e.shape.area())
+    for ty in 0i64..4 { for tx in 0i64..5 {
+        let v = Area { x: tx * 64, y: ty * 64, w: 64, h: 64 }.within(e.shape.area())
+        let part = painted(e.px, e.shape, e.now.marks, v)
+        for y in 0..v.h { for x in 0..v.w { assert part[(y * v.w + x).to_u64()] == whole[((v.y + y) * 300 + v.x + x).to_u64()] } }
+    } }
+}
+
+test "blurred and pixelated text can't be told apart from other text with the same averages" {
+    // Two pictures that differ only inside their squares end up as the same file.
+    for kind in [Kind.Blur, Kind.Pixelate] {
+        let a = plain(120, 120, 0xffff_ffff)
+        let b = plain(120, 120, 0xffff_ffff)
+        for y in 24u64..96 { for x in 24u64..96 {
+            a.px[y * 120 + x] = if x % 2 == 0 { 0xff00_0000 } else { 0xffff_ffff }
+            b.px[y * 120 + x] = if x % 2 == 1 { 0xff00_0000 } else { 0xffff_ffff }
+        } }
+        a.now.marks.push(drawn(kind, pt(24.0, 24.0), pt(96.0, 96.0), 4.0))
+        b.now.marks.push(drawn(kind, pt(24.0, 24.0), pt(96.0, 96.0), 4.0))
+        assert a.finished().px == b.finished().px
+    }
+}
+
+test "erasing a spot on a smooth ground leaves no spot" {
+    let e = plain(100, 100, 0xff20_4060)
+    for y in 40u64..60 { for x in 40u64..60 { e.px[y * 100 + x] = 0xffff_0000 } }
+    e.now.marks.push(drawn(.Erase, pt(38.0, 38.0), pt(62.0, 62.0), 4.0))
+    let f = e.finished()
+    for y in 0u64..100 { for x in 0u64..100 { assert at(f, x, y) == 0x204060 } }
+}
+
+test "undo and redo walk through every state" {
+    let e = plain(50, 50, 0xffff_ffff)
+    let before = e.finished().px
+    e.remember()
+    e.now.marks.push(drawn(.Line, pt(5.0, 25.0), pt(45.0, 25.0), 4.0))
+    assert e.settle()
+    let after = e.finished().px
+    e.remember()
+    e.now.crop = Area { x: 10, y: 10, w: 20, h: 30 }
+    assert e.settle()
+    e.remember()
+    assert !e.settle() && e.past.len() == 2
+    assert e.undo() && e.finished().px == after
+    assert e.undo() && e.finished().px == before && !e.undo()
+    assert e.redo() && e.redo() && !e.redo()
+    assert e.finished().shape == Shape { w: 20, h: 30, row: 20 }
+    assert e.undo()
+    e.remember()
+    e.now.half = true
+    assert !e.redo() && e.finished().shape == Shape { w: 25, h: 25, row: 25 }
+}
+
+test "a mark can be found, moved and pulled" {
+    let e = plain(100, 100, 0xffff_ffff)
+    e.now.marks.push(drawn(.Box, pt(10.0, 10.0), pt(60.0, 60.0), 4.0))
+    e.now.marks.push(drawn(.Line, pt(10.0, 80.0), pt(90.0, 80.0), 2.0))
+    assert e.mark_at(pt(10.0, 30.0), 4.0) == .Some(0) && e.mark_at(pt(50.0, 83.0), 4.0) == .Some(1) && e.mark_at(pt(35.0, 35.0), 4.0) is .None
+    let m = e.now.marks[0].shifted(5.0, 0.0)
+    assert m.a == pt(15.0, 10.0) && m.b == pt(65.0, 60.0)
+    for i in 0u64..4 {
+        let p = m.handles()[i]
+        let same = m.pulled(i, p)
+        assert same.a == m.a && same.b == m.b
+    }
+    assert e.now.marks[1].pulled(2, pt(50.0, 60.0)).handles()[2] == pt(50.0, 60.0)
+}
+
+test "a backdrop adds its space on all sides and rounds the corners" {
+    let e = plain(120, 80, 0xffff_ffff)
+    e.now.backdrop = .Some(Backdrop { pad: 40, radius: 12.0, from: 0x101010, to: 0x101010 })
+    let f = e.finished()
+    assert f.shape == Shape { w: 200, h: 160, row: 200 }
+    assert at(f, 100, 80) == 0xffffff && at(f, 100, 40) == 0xffffff
+    assert at(f, 40, 40) != 0xffffff && at(f, 0, 0) == 0x101010
+}

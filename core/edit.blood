@@ -1,0 +1,121 @@
+/// One open picture: the original, what was done to it, and the way back.
+namespace core
+
+/// Around the picture: space in pixels, and two colors that run into each other from corner to corner.
+@derive(Copy, Eq, Show)
+pub struct Backdrop { pub pad: i64, pub radius: f32, pub from: u32, pub to: u32 }
+
+/// Everything a change can touch. Undo keeps whole states: marks are small, and nothing can be forgotten.
+@derive(Eq)
+pub struct State { pub marks: Vec<Mark>, pub crop: Area, pub backdrop: Option<Backdrop>, pub half: bool }
+
+pub struct Edit {
+    pub px: Vec<u32>, pub shape: Shape
+    pub now: State, pub past: Vec<State>, pub future: Vec<State>
+    /// The chosen mark, if any.
+    pub chosen: Option<u64>
+}
+
+pub fn Edit.open(move px: Vec<u32>, shape: Shape) -> Edit {
+    Edit { px: move px, shape, now: State { marks: [], crop: shape.area(), backdrop: .None, half: false }, past: [], future: [], chosen: .None }
+}
+
+/// Call before a change, so that undo leads back to here.
+pub fn Edit.remember(mut e: Edit) {
+    e.past.push(e.now.clone())
+    e.future.clear()
+}
+
+/// Forgets the last `remember` if nothing came of it.
+pub fn Edit.settle(mut e: Edit) -> bool {
+    let n = e.past.len()
+    if n > 0 && e.past[n - 1] == e.now { e.past.truncate(n - 1); return false }
+    true
+}
+
+priv fn step(mut e: Edit, back: bool) -> bool {
+    let next = if back { e.past.pop() catch { std.NotFound {} => { return false } } } else { e.future.pop() catch { std.NotFound {} => { return false } } }
+    let old = std.mem.replace(mut e.now, move next)
+    if back { e.future.push(move old) } else { e.past.push(move old) }
+    e.chosen = .None
+    true
+}
+pub fn Edit.undo(mut e: Edit) -> bool { step(mut e, true) }
+pub fn Edit.redo(mut e: Edit) -> bool { step(mut e, false) }
+
+/// The topmost mark at `p`.
+pub fn Edit.mark_at(e: Edit, p: Pt, slack: f32) -> Option<u64> {
+    let i = e.now.marks.len()
+    while i > 0 { i -= 1; if e.now.marks[i].hit(p, slack) { return .Some(i) } }
+    .None
+}
+
+/// The number the next step gets: one more than the last one drawn.
+pub fn Edit.next_step(e: Edit) -> u32 {
+    let last: u32 = 0
+    for m in e.now.marks { if m.kind is .Step { last = m.number } }
+    last + 1
+}
+
+/// Where the screen has to be drawn again when a mark changes. A spotlight reaches everything.
+pub fn Edit.touched(e: Edit, m: Mark) -> Area { if m.kind is .Spotlight { e.shape.area() } else { m.reach().within(e.shape.area()) } }
+
+priv fn halved(f: Framed) -> Framed {
+    let w = std.num.max<u64>(1, f.shape.w / 2)
+    let h = std.num.max<u64>(1, f.shape.h / 2)
+    let out: Vec<u32> = Vec.with_capacity(w * h)
+    for y in 0..h { for x in 0..w {
+        let r: u32 = 0
+        let g: u32 = 0
+        let b: u32 = 0
+        for k in 0u64..4 {
+            let sx = std.num.min<u64>(f.shape.w - 1, 2 * x + k % 2)
+            let sy = std.num.min<u64>(f.shape.h - 1, 2 * y + k / 2)
+            let p = f.px[sy * f.shape.row + sx]
+            r += (p >> 16) & 255
+            g += (p >> 8) & 255
+            b += p & 255
+        }
+        out.push(0xff00_0000 | ((r + 2) / 4) << 16 | ((g + 2) / 4) << 8 | (b + 2) / 4)
+    } }
+    Framed { px: move out, shape: Shape { w, h, row: w } }
+}
+
+/// `f` with rounded corners and a shadow on a colored ground.
+pub fn on_ground(f: Framed, b: Backdrop) -> Framed {
+    let pad = b.pad.to_u64()
+    let w = f.shape.w + 2 * pad
+    let h = f.shape.h + 2 * pad
+    // The shadow comes from the picture's shape alone.
+    let shape: Vec<u32> = Vec.with_capacity(f.shape.w * f.shape.h)
+    let end = Pt { x: f.shape.w.to_f32(), y: f.shape.h.to_f32() }
+    let zero = Pt { x: 0.0, y: 0.0 }
+    for y in 0..f.shape.h { for x in 0..f.shape.w {
+        let edge = x.to_f32() < b.radius || y.to_f32() < b.radius || x.to_f32() > end.x - b.radius - 1.0 || y.to_f32() > end.y - b.radius - 1.0
+        let c = if edge { cover_at(to_box(Pt { x: x.to_f32() + 0.5, y: y.to_f32() + 0.5 }, zero, end, b.radius)) } else { 256 }
+        shape.push(std.num.min<u32>(255, c) << 24)
+    } }
+    let shade = framed(shape, f.shape, pad)
+    let out: Vec<u32> = Vec.with_capacity(w * h)
+    for y in 0..h { for x in 0..w {
+        let ground = 0xff00_0000 | mix(b.from, b.to, ((x + y) * 256 / (w + h)).to_u32())
+        let s = if pad == 0 { shape[y * f.shape.w + x] } else { shade.px[y * w + x] }
+        let dark = mix(ground, 0, (s >> 24) + (s >> 31))
+        if x >= pad && y >= pad && x < pad + f.shape.w && y < pad + f.shape.h {
+            let at = (y - pad) * f.shape.w + x - pad
+            let c = shape[at] >> 24
+            out.push(mix(if c == 255 { ground } else { dark }, f.px[(y - pad) * f.shape.row + x - pad], c + (c >> 7)))
+        } else { out.push(dark) }
+    } }
+    Framed { px: move out, shape: Shape { w, h, row: w } }
+}
+
+/// The finished picture, as it is copied and saved.
+pub fn Edit.finished(e: Edit) -> Framed {
+    let crop = e.now.crop.within(e.shape.area())
+    let w = crop.w.to_u64()
+    let out = Framed { px: painted(e.px, e.shape, e.now.marks, crop), shape: Shape { w, h: crop.h.to_u64(), row: w } }
+    if e.now.backdrop is .Some(b) { out = on_ground(out, b) }
+    if e.now.half { out = halved(out) }
+    out
+}
