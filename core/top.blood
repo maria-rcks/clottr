@@ -1,0 +1,72 @@
+/// Pictures pasted onto the open one. Their pixels lie one after the other in a store of the caller's that
+/// only grows, so that undo never has to keep or copy any.
+namespace core
+
+/// Which part of the store a mark shows: `w` by `h` pixels from `from` on, turned by quarters with the page.
+@derive(Copy, Eq, Show)
+pub struct Image { pub from: u64, pub w: u64, pub h: u64, pub turns: u64 }
+pub const NO_IMAGE: Image = Image { from: 0, w: 0, h: 0, turns: 0 }
+
+/// Whether all of it lies in a store of `size` pixels.
+pub fn Image.fits(i: Image, size: u64) -> bool { i.w > 0 && i.h > 0 && i.w <= 100000 && i.h <= 100000 && i.from <= size && i.w * i.h <= size - i.from }
+
+/// A mark for an image of `w` by `h`, in the middle of `area` and at most four fifths of it.
+pub fn placed_image(from: u64, w: u64, h: u64, area: Area) -> Mark {
+    let k = less(1.0, less(area.w.to_f32() * 0.8 / w.to_f32(), area.h.to_f32() * 0.8 / h.to_f32()))
+    let x = area.x.to_f32() + area.w.to_f32() / 2.0
+    let y = area.y.to_f32() + area.h.to_f32() / 2.0
+    let m = Mark.new(.Picture, Pt { x: (x - w.to_f32() * k / 2.0).round(), y: (y - h.to_f32() * k / 2.0).round() }, 0, 100.0)
+    m.b = Pt { x: m.a.x + w.to_f32() * k, y: m.a.y + h.to_f32() * k }
+    m.image = Image { from, w, h, turns: 0 }
+    m
+}
+
+/// After pulling a corner: as wide as it was pulled, and as high as the image wants.
+pub fn Mark.in_shape(m: Mark, corner: u64) -> Mark {
+    let out = m.clone()
+    let i = m.image
+    if i.w == 0 || i.h == 0 { return out }
+    let ratio = if i.turns % 2 == 0 { i.h.to_f32() / i.w.to_f32() } else { i.w.to_f32() / i.h.to_f32() }
+    let wide = m.b.x - m.a.x
+    let tall = (if wide < 0.0 { -wide } else { wide }) * ratio
+    let down = m.b.y >= m.a.y
+    // The corner across from the pulled one stays: `b` for the first and the fourth, `a` otherwise.
+    if corner == 0 || corner == 3 { out.a.y = if down { m.b.y - tall } else { m.b.y + tall } } else { out.b.y = if down { m.a.y + tall } else { m.a.y - tall } }
+    out
+}
+
+/// Lays the picture marks over `out`, which holds all of the page. What is drawn or blurred afterwards
+/// can't tell them from the page itself, so a blur hides them as well.
+pub fn tops_into(store: [u32], s: Shape, marks: [Mark], mut out: [u32], row: u64) {
+    for m in marks { if m.kind is .Picture && m.image.fits(store.len()) { top_into(store, s, m, mut out, row) } }
+}
+
+priv fn top_into(store: [u32], s: Shape, m: Mark, mut out: [u32], row: u64) {
+    let i = m.image
+    let x0 = less(m.a.x, m.b.x)
+    let y0 = less(m.a.y, m.b.y)
+    let w = more(m.a.x, m.b.x) - x0
+    let h = more(m.a.y, m.b.y) - y0
+    let seen = Area { x: x0.round().to_i64(), y: y0.round().to_i64(), w: high(1, w.round().to_i64()), h: high(1, h.round().to_i64()) }
+    let part = seen.within(s.area())
+    let odd = i.turns % 2 == 1
+    // Shrunk pictures take the average of up to four by four places in each pixel, or fine lines would vanish.
+    let lots = std.num.clamp<u64>((if odd { i.h } else { i.w }) / seen.w.to_u64(), 1, 4)
+    let strength = std.num.clamp<f32>(m.size, 1.0, 100.0).to_u32() * 256 / 100
+    for v in part.y..part.bottom() { for u in part.x..part.right() {
+        let sums: [u32; 4] = [0u32; 4]
+        for k in 0..lots * lots {
+            let fx = ((u - seen.x).to_f32() + ((k % lots).to_f32() + 0.5) / lots.to_f32()) / seen.w.to_f32()
+            let fy = ((v - seen.y).to_f32() + ((k / lots).to_f32() + 0.5) / lots.to_f32()) / seen.h.to_f32()
+            let (gx, gy) = if i.turns == 0 { (fx, fy) } else if i.turns == 1 { (fy, 1.0 - fx) } else if i.turns == 2 { (1.0 - fx, 1.0 - fy) } else { (1.0 - fy, fx) }
+            let x = std.num.min<u64>((gx * i.w.to_f32()).to_u64(), i.w - 1)
+            let y = std.num.min<u64>((gy * i.h.to_f32()).to_u64(), i.h - 1)
+            let p = store[i.from + y * i.w + x]
+            for c in 0u64..4 { sums[c] += (p >> (c.to_u32() * 8)) & 255 }
+        }
+        let p: u32 = 0
+        for c in 0u64..4 { p = p | (sums[c] / (lots * lots).to_u32()) << (c.to_u32() * 8) }
+        let at = v.to_u64() * row + u.to_u64()
+        out[at] = over(out[at], if strength == 256 { p } else { blend(0, p, strength) })
+    } }
+}

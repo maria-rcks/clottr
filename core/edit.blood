@@ -84,7 +84,23 @@ pub fn Edit.next_step(e: Edit) -> u32 {
 }
 
 /// Where the screen has to be drawn again when a mark comes or goes. A spotlight reaches everything.
-pub fn Edit.touched(e: Edit, m: Mark) -> Area { if m.kind is .Spotlight { e.shape.area() } else { m.reach().within(e.shape.area()) } }
+/// What shows something of what lies below it has to follow: a lens, and above a picture also a blur.
+pub fn Edit.touched(e: Edit, m: Mark) -> Area {
+    if m.kind is .Spotlight { return e.shape.area() }
+    e.followed(m).within(e.shape.area())
+}
+pub fn Edit.followed(e: Edit, m: Mark) -> Area {
+    let a = m.reach()
+    let image = m.kind is .Picture
+    if !image && !m.kind.is_effect() { return a }
+    for o in e.now.marks { if o.kind is .Detail || image && o.kind.is_effect() {
+        let r = o.reach()
+        let x = low(a.x, r.x)
+        let y = low(a.y, r.y)
+        a = Area { x, y, w: high(a.right(), r.right()) - x, h: high(a.bottom(), r.bottom()) - y }
+    } }
+    a
+}
 
 pub fn halved_shape(s: Shape) -> Shape { let w = std.num.max<u64>(1, s.w / 2); Shape { w, h: std.num.max<u64>(1, s.h / 2), row: w } }
 

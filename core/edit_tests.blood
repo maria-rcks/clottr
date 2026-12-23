@@ -134,9 +134,10 @@ test "skipping blocks changes no pixel" {
         (Kind.Circle, 5.0f32, 50.0f32, 155.0f32, 62.0f32, 3.0f32), (.Detail, 40.0, 40.0, 110.0, 80.0, 30.0), (.Ruler, 20.0, 100.0, 140.0, 30.0, 4.0), (.Circle, 60.0, 4.0, 70.0, 126.0, 3.0), (.Circle, 20.0, 20.0, 140.0, 110.0, 6.0), (.Box, 10.0, 10.0, 150.0, 120.0, 5.0),
         (.Arrow, 150.0, 120.0, 12.0, 9.0, 7.0), (.Line, 3.0, 64.0, 157.0, 66.0, 1.0), (.Step, 80.0, 65.0, 80.0, 65.0, 40.0), (.Marker, 20.0, 30.0, 20.0, 30.0, 30.0), (.Spotlight, 30.0, 30.0, 130.0, 100.0, 4.0),
     ] {
-        for filled in [false, true] {
+        for (filled, rough) in [(false, false), (true, false), (false, true)] {
             let m = drawn(kind, pt(ax, ay), pt(bx, by), size)
             m.filled = filled
+            m.rough = rough
             if kind is .Ruler { m.letters = Letters { w: 20, h: 12, cover: Vec.filled(240, 200) } }
             if kind is .Marker { m.path.push(pt(140.0, 90.0)) }
             let marks: Vec<Mark> = [m]
@@ -272,4 +273,72 @@ test "recognized text comes in reading order" {
     ]
     assert in_order(words, true) == "Hello world\nbelow" && in_order(words, false) == "Hello world below" && in_order([], true) == ""
     assert short_note("Hello world\nbelow", 40) == "Hello world …" && short_note("abcdef", 3) == "abc…" && short_note(" äöü ", 3) == "äöü"
+}
+
+test "a pasted picture is shown where it lies, turns with the page, and is hidden by a blur" {
+    let e = plain(200, 160, 0xffff_ffff)
+    // 40 by 20, its left half red and its right half blue, after some other pixels in the store.
+    let store: Vec<u32> = Vec.filled(7, 0xff00_ff00)
+    for _y in 0u64..20 { for x in 0u64..40 { store.push(if x < 20 { 0xffff_0000 } else { 0xff00_00ff }) } }
+    let m = placed_image(7, 40, 20, e.edit.now.crop)
+    assert m.a == pt(80.0, 70.0) && m.b == pt(120.0, 90.0)
+    e.edit.now.marks.push(move m)
+    let base = e.px.clone()
+    tops_into(store, e.edit.shape, e.edit.now.marks, mut e.px, 200)
+    let f = e.finished()
+    assert at(f, 80, 70) == 0xff0000 && at(f, 99, 89) == 0xff0000 && at(f, 100, 70) == 0x0000ff && at(f, 119, 89) == 0x0000ff && at(f, 79, 70) == 0xffffff && at(f, 120, 89) == 0xffffff
+    // Blurred over the edge between both: neither color is left as it was.
+    e.edit.now.marks.push(drawn(.Pixelate, pt(76.0, 66.0), pt(124.0, 94.0), 4.0))
+    let hidden = e.finished()
+    // Squares that are all of one color stay so, as on the page itself. At the picture's corner white comes in.
+    assert at(hidden, 80, 70) != 0xff0000 && at(hidden, 80, 70) != 0xffffff
+    let _ = e.edit.now.marks.pop() catch { std.NotFound {} => { assert false; return } }
+    // A quarter turn: red is on top now.
+    let turned: Vec<u32> = Vec.filled(200 * 160, 0)
+    turned_into(base, e.edit.shape, mut turned, 160)
+    e.edit.turn()
+    tops_into(store, e.edit.shape, e.edit.now.marks, mut turned, 160)
+    let g = e.edit.finished(turned)
+    assert at(g, 80, 81) == 0xff0000 && at(g, 80, 119) == 0x0000ff && at(g, 80, 79) == 0xffffff
+    // Half as strong lets half of the page through, and one that isn't in the store shows nothing.
+    e.px = base.clone()
+    e.edit = Edit.open(e.px, Shape { w: 200, h: 160, row: 200 })
+    let weak = placed_image(7, 40, 20, e.edit.now.crop)
+    weak.size = 50.0
+    let gone = weak.clone()
+    gone.image.from = 900
+    tops_into(store, e.edit.shape, [move weak, move gone], mut e.px, 200)
+    let h = e.finished()
+    assert at(h, 85, 75) >> 16 == 255 && at(h, 85, 75) & 255 > 120 && at(h, 85, 75) & 255 < 135
+}
+
+test "a pulled picture keeps its shape at every corner" {
+    let m = placed_image(0, 300, 200, Area { x: 0, y: 0, w: 1000, h: 1000 })
+    for i in 0u64..4 {
+        let n = m.pulled(i, pt(20.0, 30.0))
+        let w = more(n.a.x, n.b.x) - less(n.a.x, n.b.x)
+        let h = more(n.a.y, n.b.y) - less(n.a.y, n.b.y)
+        assert w > 100.0 && w / h > 1.49 && w / h < 1.51
+    }
+    // One that is larger than the page starts smaller.
+    let big = placed_image(0, 4000, 1000, Area { x: 0, y: 0, w: 1000, h: 1000 })
+    assert big.b.x - big.a.x < 801.0 && big.b.y - big.a.y < 201.0
+}
+
+test "an unsteady line stays near the steady one and moves along with it" {
+    let e = plain(300, 200, 0xffff_ffff)
+    let m = drawn(.Line, pt(30.0, 100.0), pt(270.0, 100.0), 6.0)
+    m.rough = true
+    e.edit.now.marks.push(m.clone())
+    let f = e.finished()
+    let off: u64 = 0
+    for x in 40u64..260 {
+        assert at(f, x, 100) != 0xffffff || at(f, x, 97) != 0xffffff || at(f, x, 103) != 0xffffff
+        assert at(f, x, 86) == 0xffffff && at(f, x, 114) == 0xffffff
+        if at(f, x, 104) != 0xffffff { off += 1 }
+    }
+    assert off > 10 && off < 210
+    e.edit.now.marks[0] = m.shifted(0.0, 40.0)
+    let g = e.finished()
+    for x in 40u64..260 { for y in 85u64..115 { assert apart(at(f, x, y), at(g, x, y + 40)) <= 3 } }
 }

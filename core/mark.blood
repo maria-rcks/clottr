@@ -6,7 +6,7 @@ namespace core
 pub struct Pt { pub x: f32, pub y: f32 }
 
 @derive(Copy, Eq, Show)
-pub enum Kind { Arrow, Line, Box, Circle, Pen, Marker, Text, Step, Blur, Pixelate, Erase, Spotlight, Detail, Ruler }
+pub enum Kind { Arrow, Line, Box, Circle, Pen, Marker, Text, Step, Blur, Pixelate, Erase, Spotlight, Detail, Ruler, Picture }
 
 /// Letters as coverage, 0 to 255 per pixel. The Mac draws them, `core` colors them.
 @derive(Eq)
@@ -28,12 +28,16 @@ pub struct Mark {
     pub number: u32
     pub text: str
     pub letters: Letters
+    /// Drawn as if by hand.
+    pub rough: bool
+    /// What a pasted picture shows. Its `size` is how much of it is seen, out of 100.
+    pub image: Image
     /// The path of pen and marker.
     pub path: Vec<Pt>
 }
 
 pub fn Mark.new(kind: Kind, a: Pt, color: u32, size: f32) -> Mark {
-    Mark { kind, a, b: a, bend: Pt { x: 0.0, y: 0.0 }, color, size, filled: false, number: 0, text: "", letters: Letters { w: 0, h: 0, cover: [] }, path: if kind is .Pen | .Marker { [a] } else { [] } }
+    Mark { kind, a, b: a, bend: Pt { x: 0.0, y: 0.0 }, color, size, filled: false, rough: false, image: NO_IMAGE, number: 0, text: "", letters: Letters { w: 0, h: 0, cover: [] }, path: if kind is .Pen | .Marker { [a] } else { [] } }
 }
 
 /// Changes pixels of the original instead of drawing over them.
@@ -135,6 +139,26 @@ pub fn Mark.head(m: Mark, course: [Pt]) -> (Pt, Pt, Pt) {
 
 /// Distance from `p` to what the mark paints, negative inside. `course` is `m.course()`.
 pub fn Mark.distance(m: Mark, course: [Pt], p: Pt) -> f32 {
+    if !m.rough { return m.clean(course, p) }
+    // Two strokes along the same line, neither of them steady.
+    less(m.clean(course, m.unsteady(p, 0.0)), m.clean(course, m.unsteady(p, 0.43))) + m.size * 0.1
+}
+
+/// How far the hand strays, and over which length.
+priv fn Mark.stray(m: Mark) -> f32 { 2.0 + m.size * 0.35 }
+
+/// `p` as seen through a slight wobble. It belongs to the mark, so it moves along with it.
+priv fn Mark.unsteady(m: Mark, p: Pt, salt: f32) -> Pt {
+    let long = 130.0 + m.size * 14.0
+    let x = (p.x - m.a.x) / long
+    let y = (p.y - m.a.y) / long
+    let by = m.stray()
+    Pt { x: p.x + by * (0.85 * wave(y + salt) + 0.15 * wave((x + y) * 2.6 + salt * 1.7)), y: p.y + by * (0.85 * wave(x + 0.3 + salt) + 0.15 * wave((x - y) * 2.6 + salt * 2.3)) }
+}
+/// From -1 to 1 and back in every whole step, nearly a sine.
+priv fn wave(t: f32) -> f32 { let f = t - t.floor(); if f < 0.5 { 16.0 * f * (0.5 - f) } else { -16.0 * (f - 0.5) * (1.0 - f) } }
+
+priv fn Mark.clean(m: Mark, course: [Pt], p: Pt) -> f32 {
     match m.kind {
         .Line | .Pen | .Marker | .Arrow => {
             let far: f32 = 1000000.0
@@ -163,7 +187,11 @@ pub fn Mark.distance(m: Mark, course: [Pt], p: Pt) -> f32 {
 /// A distance that is never larger than the true one, so that nothing gets skipped by mistake. Only an
 /// ellipse needs it: what `distance` says about flat ones is an estimate.
 pub fn Mark.at_least(m: Mark, course: [Pt], p: Pt) -> f32 {
-    if !(m.kind is .Circle) { return m.distance(course, p) }
+    if m.rough { return less(m.clean_least(course, m.unsteady(p, 0.0)), m.clean_least(course, m.unsteady(p, 0.43))) }
+    m.clean_least(course, p)
+}
+priv fn Mark.clean_least(m: Mark, course: [Pt], p: Pt) -> f32 {
+    if !(m.kind is .Circle) { return m.clean(course, p) }
     let rx = more(0.5, (more(m.a.x, m.b.x) - less(m.a.x, m.b.x)) / 2.0)
     let ry = more(0.5, (more(m.a.y, m.b.y) - less(m.a.y, m.b.y)) / 2.0)
     let k = length((p.x - (m.a.x + m.b.x) / 2.0) / rx, (p.y - (m.a.y + m.b.y) / 2.0) / ry)
@@ -186,9 +214,10 @@ pub fn Mark.reach(m: Mark) -> Area {
         // Its bars, and room for the number in the middle.
         .Ruler => m.size * 3.0 + 4.0 + more(m.letters.w.to_f32(), m.letters.h.to_f32()) / 2.0
         .Blur | .Pixelate | .Erase => SOFT.to_f32() + 1.0
-        .Text | .Spotlight => 1.0
+        .Text | .Spotlight | .Picture => 1.0
         _ => m.size / 2.0 + 2.0
     }
+    if m.rough { edge += m.stray() * 2.0 + 1.0 }
     let left = (x0 - edge).floor().to_i64()
     let top = (y0 - edge).floor().to_i64()
     Area { x: left, y: top, w: (x1 + edge).ceil().to_i64() - left, h: (y1 + edge).ceil().to_i64() - top }
@@ -236,6 +265,7 @@ pub fn Mark.pulled(m: Mark, i: u64, p: Pt) -> Mark {
     }
     if i == 2 && !line { out.a = Pt { x: p.x, y: m.a.y }; out.b = Pt { x: m.b.x, y: p.y } }
     if i == 3 { out.b = Pt { x: p.x, y: m.b.y }; out.a = Pt { x: m.a.x, y: p.y } }
+    if m.kind is .Picture { return out.in_shape(i) }
     out
 }
 
@@ -256,6 +286,7 @@ pub fn Mark.turned(m: Mark, h: f32) -> Mark {
     out.a = Pt { x: h - m.a.y, y: m.a.x }
     out.b = Pt { x: h - m.b.y, y: m.b.x }
     out.bend = Pt { x: -m.bend.y, y: m.bend.x }
+    out.image.turns = (m.image.turns + 1) % 4
     for i in 0..out.path.len() { out.path[i] = Pt { x: h - m.path[i].y, y: m.path[i].x } }
     if m.kind is .Text {
         let w = m.b.x - m.a.x

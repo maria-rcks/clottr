@@ -8,10 +8,10 @@ const VERSION: u8 = 1
 pub const KEPT: u64 = 10
 
 priv fn number_of(k: Kind) -> u8 {
-    match k { .Arrow => 1, .Line => 2, .Box => 3, .Circle => 4, .Pen => 5, .Marker => 6, .Text => 7, .Step => 8, .Blur => 9, .Pixelate => 10, .Erase => 11, .Spotlight => 12, .Detail => 13, .Ruler => 14 }
+    match k { .Arrow => 1, .Line => 2, .Box => 3, .Circle => 4, .Pen => 5, .Marker => 6, .Text => 7, .Step => 8, .Blur => 9, .Pixelate => 10, .Erase => 11, .Spotlight => 12, .Detail => 13, .Ruler => 14, .Picture => 15 }
 }
 priv fn kind_of(n: u8) -> Option<Kind> {
-    match n { 1 => .Some(.Arrow), 2 => .Some(.Line), 3 => .Some(.Box), 4 => .Some(.Circle), 5 => .Some(.Pen), 6 => .Some(.Marker), 7 => .Some(.Text), 8 => .Some(.Step), 9 => .Some(.Blur), 10 => .Some(.Pixelate), 11 => .Some(.Erase), 12 => .Some(.Spotlight), 13 => .Some(.Detail), 14 => .Some(.Ruler), _ => .None }
+    match n { 1 => .Some(.Arrow), 2 => .Some(.Line), 3 => .Some(.Box), 4 => .Some(.Circle), 5 => .Some(.Pen), 6 => .Some(.Marker), 7 => .Some(.Text), 8 => .Some(.Step), 9 => .Some(.Blur), 10 => .Some(.Pixelate), 11 => .Some(.Erase), 12 => .Some(.Spotlight), 13 => .Some(.Detail), 14 => .Some(.Ruler), 15 => .Some(.Picture), _ => .None }
 }
 
 priv fn put_pt(mut out: Vec<u8>, p: Pt) { out.push_u32_le(p.x.to_bits()); out.push_u32_le(p.y.to_bits()) }
@@ -36,12 +36,13 @@ pub fn State.kept(s: State) -> Vec<u8> {
         put_pt(mut out, m.bend)
         out.push_u32_le(m.color)
         out.push_u32_le(m.size.to_bits())
-        out.push(if m.filled { 1 } else { 0 })
+        out.push((if m.filled { 1u8 } else { 0u8 }) | (if m.rough { 2u8 } else { 0u8 }))
         out.push_u32_le(m.number)
         out.push_u32_le(m.text.len().to_u32())
         out.push_bytes(m.text)
         out.push_u32_le(m.path.len().to_u32())
         for p in m.path { put_pt(mut out, p) }
+        if m.kind is .Picture { for v in [m.image.from, m.image.w, m.image.h, m.image.turns] { out.push_u32_le(v.to_u32()) } }
     }
     out
 }
@@ -82,12 +83,18 @@ pub fn state_from(bytes: [u8], shape: Shape) -> Option<State> {
         m.color = r.u32_le()? & 0xff_ffff
         m.size = sound(r.u32_le()?)?
         if m.size < 0.5 || m.size > 5000.0 { return .None }
-        m.filled = r.u8()? == 1
+        let how = r.u8()?
+        m.filled = how & 1 == 1
+        m.rough = how & 2 == 2
         m.number = r.u32_le()?
         let long = r.u32_le()?.to_u64()
         m.text = std.text.from_utf8_lossy(r.take(long)?)
         m.path = []
         for _p in 0..r.u32_le()? { m.path.push(take_pt(mut r)?) }
+        if kind is .Picture {
+            m.image = Image { from: r.u32_le()?.to_u64(), w: r.u32_le()?.to_u64(), h: r.u32_le()?.to_u64(), turns: r.u32_le()?.to_u64() }
+            if m.image.turns > 3 { return .None }
+        }
         if kind is .Pen | .Marker && m.path.len() == 0 { return .None }
         marks.push(move m)
     }

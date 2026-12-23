@@ -185,7 +185,8 @@ priv fn draw(px: [u32], s: Shape, mut out: [u32], view: Area, wide: i64, m: Mark
     let light = m.kind is .Marker && is_light(px, s, m.reach().within(s.area()))
     // A distance can't change faster than one per pixel, so one look at the middle of a block often
     // settles all of it.
-    let room: f32 = 13.0
+    // An unsteady line can change its distance half as fast again.
+    let room: f32 = if m.rough { 25.0 } else { 13.0 }
     let by = seen.y
     while by < seen.bottom() {
         let bx = seen.x
@@ -375,7 +376,7 @@ pub fn painted_into(px: [u32], s: Shape, marks: [Mark], view: Area, mut out: [u3
             by += BLOCK
         }
     }
-    for m in marks { if !m.kind.is_effect() && !(m.kind is .Spotlight) {
+    for m in marks { if !m.kind.is_effect() && !(m.kind is .Spotlight | .Picture) {
         if m.kind is .Detail { enlarge(px, s, marks, mut out, view, wide, m) } else { draw(px, s, mut out, view, wide, m) }
     } }
 }

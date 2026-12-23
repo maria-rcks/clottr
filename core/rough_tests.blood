@@ -23,12 +23,14 @@ priv fn Dice.place(mut d: Dice, size: u64) -> f32 {
     }
 }
 priv fn Dice.mark(mut d: Dice, s: Shape) -> Mark {
-    let kinds = [Kind.Arrow, .Line, .Box, .Circle, .Pen, .Marker, .Text, .Step, .Blur, .Pixelate, .Erase, .Spotlight, .Detail, .Ruler]
+    let kinds = [Kind.Arrow, .Line, .Box, .Circle, .Pen, .Marker, .Text, .Step, .Blur, .Pixelate, .Erase, .Spotlight, .Detail, .Ruler, .Picture]
     let a = Pt { x: d.place(s.w), y: d.place(s.h) }
     let m = Mark.new(kinds[d.roll(kinds.len())], a, (d.roll(4096) * 4096 + d.roll(4096)).to_u32(), [0.5f32, 1.0, 3.0, 8.0, 40.0, 300.0, 5000.0][d.roll(7)])
     if d.roll(6) != 0 { m.b = Pt { x: d.place(s.w), y: d.place(s.h) } }
     if d.roll(3) == 0 { m.bend = Pt { x: d.place(s.w), y: d.place(s.h) } }
     m.filled = d.roll(3) == 0
+    m.rough = d.roll(3) == 0
+    if m.kind is .Picture { m.image = Image { from: d.roll(60), w: d.roll(12), h: d.roll(12), turns: d.roll(4) } }
     m.number = [0u32, 1, 9, 10, 99, 4294967295][d.roll(6)]
     for _i in 0..d.roll(5) { m.path.push(Pt { x: d.place(s.w), y: d.place(s.h) }) }
     let w = d.roll(30)
@@ -88,6 +90,9 @@ test "whatever someone does in the editor, nothing traps" {
         let y = d.roll(s.h)
         let view = Area { x: x.to_i64(), y: y.to_i64(), w: (1 + d.roll(s.w - x)).to_i64(), h: (1 + d.roll(s.h - y)).to_i64() }
         assert painted(px, s, e.now.marks, view).len() == (view.w * view.h).to_u64()
+        let store: Vec<u32> = Vec.filled(100, 0x8040_2010)
+        tops_into(store, s, e.now.marks, mut px, s.w)
+        for m in e.now.marks { let _ = e.touched(m) }
         let f = e.finished(px)
         assert f.px.len() >= f.shape.w * f.shape.h
         assert png(f.px, f.shape, f.shape.area(), e.needs_alpha(), 2).len() > 60

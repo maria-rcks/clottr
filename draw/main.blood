@@ -266,6 +266,8 @@ priv fn marked(px: [u32], s: core.Shape) -> core.Framed {
         let m = core.Mark.new(kind, core.Pt { x: ax, y: ay }, color, size)
         m.b = core.Pt { x: bx, y: by }
         if kind is .Arrow { m.bend = core.Pt { x: 30.0, y: -50.0 } }
+        // Two of them as if by hand.
+        m.rough = kind is .Circle || kind is .Arrow
         e.now.marks.push(move m)
     }
     for (kind, x0, color, size) in [(core.Kind.Pen, 760.0f32, 0xFFFFFFu32, 6.0f32), (core.Kind.Marker, 760.0, 0xFFD60A, 30.0)] {
