@@ -22,7 +22,20 @@ priv fn everything() -> State {
 
 test "kept marks come back as they were" {
     let s = everything()
-    assert state_from(s.kept(), Shape { w: 800, h: 600, row: 832 }) == .Some(s)
+    assert state_from(s.kept(), Shape { w: 800, h: 600, row: 832 }) == .Some(s.clone())
+    // Also after every quarter turn, moved, and pulled at each handle.
+    let e = Edit.of(Shape { w: 800, h: 600, row: 800 }, false)
+    e.now = move s
+    for _turn in 0u64..4 {
+        e.turn()
+        for i in 0..e.now.marks.len() {
+            let m = e.now.marks[i].shifted(3.5, -2.0)
+            for k in 0..m.handles().len() { m = m.pulled(k, Pt { x: 60.0 + k.to_f32() * 31.0, y: 44.0 }) }
+            e.now.marks[i] = move m
+        }
+        let now = e.now.clone()
+        assert state_from(now.kept(), Shape { w: 800, h: 600, row: 800 }) == .Some(now)
+    }
 }
 
 test "the first version's bytes keep their meaning" {

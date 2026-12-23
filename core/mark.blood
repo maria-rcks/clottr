@@ -286,7 +286,7 @@ pub fn Mark.turned(m: Mark, h: f32) -> Mark {
     out.a = Pt { x: h - m.a.y, y: m.a.x }
     out.b = Pt { x: h - m.b.y, y: m.b.x }
     out.bend = Pt { x: -m.bend.y, y: m.bend.x }
-    out.image.turns = (m.image.turns + 1) % 4
+    if m.kind is .Picture { out.image.turns = (m.image.turns + 1) % 4 }
     for i in 0..out.path.len() { out.path[i] = Pt { x: h - m.path[i].y, y: m.path[i].x } }
     if m.kind is .Text {
         let w = m.b.x - m.a.x
