@@ -1,18 +1,21 @@
 """Draws docs/numbers-light.svg and docs/numbers-dark.svg from the values below and prints them in words.
 
-They come from `link.sh` and `run.sh --test` on an Apple M2 with macOS 27.3. Only measured values belong here."""
+docs/numbers.md says how each was measured. Only measured values belong here."""
 import os
+
+def size(v): return f'{v / 1e6:.1f} MB' if v >= 1e6 else f'{v / 1000:.0f} KB'
+def time(v): return f'{v:.1f} ms' if v < 10 else f'{v:.0f} ms'
 
 # Title, how a value is written, and the bars: name, value, whether it is clottr's.
 GROUPS = [
-    ('Size on disk', lambda v: f'{v / 1000:.0f} KB', [('clottr', 540807, True), ('its limit', 600000, False)]),
-    ('Memory while waiting', lambda v: f'{v:.1f} MB', [('after 60 pictures', 11.5, True), ('after the editor', 28.6, True), ('its limit', 30, False)]),
-    ('Until it can be pasted', lambda v: f'{v:.1f} ms' if v < 10 else f'{v:.0f} ms', [('whole screen', 2.87, True), ('edited picture', 2.99, True), ('one window', 66.92, True)]),
+    ('Space on disk', size, [('clottr', 557351, True), ('Shottr 1.10', 7204 * 1024, False)]),
+    ('Memory while it waits', lambda v: f'{v:.0f} MB', [('clottr', 33.2, True), ('Shottr 1.10', 78, False)]),
+    ('From letting go of the mouse until you can paste', time, [('whole screen', 2.89, True), ('one window', 66.92, True)]),
 ]
-WIDE, COLUMN, LABEL, BAR = 760, 402, 116, 150
+WIDE, COLUMN, LABEL, BAR = 760, 402, 92, 180
 
 def draw(strong, weak, gray):
-    out, heights = [], [32 + 21 * max(len(g[2]) for g in GROUPS[i:i + 2]) for i in range(0, len(GROUPS), 2)]
+    out, heights = [], [46 + 21 * max(len(g[2]) for g in GROUPS[i:i + 2]) for i in range(0, len(GROUPS), 2)]
     for i, (title, write, bars) in enumerate(GROUPS):
         x, y = COLUMN * (i % 2), sum(heights[:i // 2])
         out.append(f'<text x="{x}" y="{y + 12}" font-size="15" font-weight="600" fill="{strong}">{title}</text>')

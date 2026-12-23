@@ -7,12 +7,16 @@ A small, fast screenshot tool for the Mac, written in [Blood](https://blood-lang
 
 Early work, in use on one Mac. [STATUS.md](STATUS.md) says what has been seen working and what hasn't.
 
+## How much smaller
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/numbers-dark.svg">
-  <img src="docs/numbers-light.svg" alt="Size on disk: clottr 541 KB, its limit 600 KB. Memory while waiting: after 60 pictures 11.5 MB, after the editor 28.6 MB, its limit 30.0 MB. Until it can be pasted: whole screen 2.9 ms, edited picture 3.0 ms, one window 67 ms." width="760">
+  <img src="docs/numbers-light.svg" alt="Space on disk: clottr 557 KB, Shottr 1.10 7.4 MB. Memory while it waits: clottr 33 MB, Shottr 1.10 78 MB. From letting go of the mouse until you can paste: whole screen 2.9 ms, one window 67 ms." width="760">
 </picture>
 
-Measured on an Apple M2 with macOS 27.3 and a 2560×1664 display, before scrolling captures came in, which add about 17 KB. Times are the middle of several tries, for the window a single one, counted until the finished PNG is on the clipboard. An app that pastes sooner gets it as soon as it is ready. While waiting, clottr uses no processor time. Its tests fail above the limits.
+Measured on an Apple M2 with macOS 27.3. Shottr's memory is from a copy that had been in use for days, and how soon one can paste from it wasn't measured. While waiting, clottr uses no processor time.
+
+[All numbers](docs/numbers.md)
 
 ## Capture
 

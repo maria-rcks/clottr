@@ -105,12 +105,4 @@ There is no timer unless a delayed capture or the preview needs one, and one loo
 
 ## Speed
 
-One run of `run.sh --test` on an Apple M2 with macOS 27.3 and a 2560×1664 display. Shottr isn't measured, so there is no comparison yet. `tools/numbers.py` draws the README's bars from these values.
-
-| | Middle | Worst |
-|---|---|---|
-| Shortcut until the frozen screen is in place | 16.8 ms | 44.9 ms, the first after the start |
-| Whole screen until it can be pasted | 2.9 ms | 7.1 ms |
-| A window by itself until it can be pasted | 66.9 ms | |
-| A change in the editor until it can be pasted | 3.0 ms | 4.4 ms |
-| One step of dragging in the editor | 2.7 ms | 8.0 ms |
+[docs/numbers.md](docs/numbers.md) has every measured value and how it was measured.
