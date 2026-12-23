@@ -124,6 +124,8 @@ These fail the build or the test. Raising one is a decision, not a fix.
 | Growth between the sixth and the tenth editor in a row, and the same for the settings | 1 MB | `run.sh --test` |
 | Processor in 10 seconds of waiting, seen from outside | nothing | `run.sh --test` |
 
+`footprint` is the measure, not what malloc calls in use. After the test's editor step that is 493 MB: macOS keeps the pixels of the last pictures it decoded, a whole screen is 17 MB, and the test decodes 28 pictures of that size or more. They are purgeable, which means macOS takes them back whenever it wants, and they count as 0 in the footprint. `kCGImageSourceShouldCache` set to false changed nothing about it.
+
 There is no timer unless a delayed capture or the preview needs one, and one look back 0.7 seconds after the last work, which hands free memory to macOS. The picture of the screen leaves memory when its PNG is made, the PNG when the preview closes.
 
 ## Speed

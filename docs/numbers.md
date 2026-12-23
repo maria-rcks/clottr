@@ -11,11 +11,11 @@ Everything the [README](../README.md) shows, and the rest. `tools/numbers.py` dr
 |---|---|---|
 | Size of the app | 591 KB | 7.4 MB |
 | Memory while waiting, just started | 12 MB | |
-| Memory while waiting, after use | 31 MB | 78 MB |
+| Memory while waiting, after use | 32 MB | 78 MB |
 | Processor time in 10 seconds of waiting | none | |
 
 - **Size:** for clottr the sum of all its files, 591,335 bytes. For Shottr what `du` counts, 7,204 KB in units of 1,024 bytes. For clottr `du` counts 584 KB in the same units.
-- **Memory:** what macOS's `footprint` counts. clottr's value after use comes from its self test, after 60 pictures, one editor with all kinds of marks, and opening the settings four times. The editor alone leaves 27 MB. Shottr's comes from a copy that had been in use for days and was waiting. It wasn't put through the same steps, so this is no race.
+- **Memory:** what macOS's `footprint` counts. clottr's value after use comes from its self test, after 60 pictures, one editor with all kinds of marks, and opening the settings ten times. Before the settings it was 26 MB. Shottr's comes from a copy that had been in use for days and was waiting. It wasn't put through the same steps, so this is no race.
 - Most of what clottr keeps after use is macOS's own: what it loaded for the settings window and the editor.
 - Empty cells weren't measured.
 
