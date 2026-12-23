@@ -8,6 +8,8 @@ clottr is a screenshot tool for macOS 15 and later on Apple silicon, written in 
 - `app/` talks to macOS. `sys.blood` declares every call once, the other files use them.
 - `tools/build-mac.sh` compiles for the Mac on Linux, `tools/link.sh` links and signs there.
 
+- `draw/` draws clottr's windows into files on Linux, from the positions and colors in `core/look.blood` that the app uses too.
+
 There is no Objective-C so far. If something needs it, this page says what and why.
 
 ## Before the shortcut
@@ -19,7 +21,7 @@ One hidden panel per display, its layers and the capture settings exist from the
 1. **Shortcut.** Carbon's `RegisterEventHotKey` hands the keys to clottr and not to the app in front, where Cmd+Shift+S often means "Save as". It needs no permission.
 2. **Frozen screen.** ScreenCaptureKit draws the display into shared memory. That memory becomes the content of a layer without a copy, and the panel comes to the front. The panel takes keys without making clottr the active app, so the app in front stays as it was.
 3. **Selecting.** Dimming, frame, sizes and magnifier are layers over the same memory. Moving the mouse moves layers, and the window server draws.
-4. **Mouse up.** The chosen part is copied out of shared memory. The clipboard is claimed at once, with a promise for PNG and TIFF, and a second thread makes the PNG and hands it over. An app that pastes earlier waits only for the rest of that work.
+4. **Mouse up.** The chosen part is copied out of shared memory. The clipboard is claimed at once, with a promise for PNG and TIFF, and other threads make the PNG and hand it over. The encoder is our own: it cuts the picture into strips and packs them on every core. macOS brings the threads. An app that pastes earlier waits only for the rest of that work.
 5. **Editor.** It opens after the clipboard is claimed, never before.
 
 After each finished change, step 4 runs again for the edited picture. Closing hands over what is still missing. If nothing changed since the last time, clottr leaves the clipboard alone, because something else may be on it by then.
@@ -41,6 +43,20 @@ Only screen recording, asked for once. Accessibility is asked for only when scro
 macOS ties a permission to the signature. An ad hoc signature normally names one exact build, so every update would lose the permission. `link.sh` therefore gives clottr a requirement that names the app instead. Another program could claim the same name and inherit the permission, so the stronger way is a signing key of our own, kept in a file and used by a tool that needs no keychain. That is for published versions.
 
 macOS 15 and later may ask again from time to time whether an app should keep recording the screen. No app can switch that off.
+
+**Plan for published versions, nothing of it exists yet:** a self-made certificate for code signing, created once with `openssl` and kept as an encrypted file outside the repository. [`rcodesign`](https://github.com/indygreg/apple-platform-rs) signs with it on Linux, so no keychain is involved. The requirement then names clottr and that certificate, every later version meets it, and nobody without the file can. Losing the file costs every user one new permission.
+
+## Limits
+
+These fail the build or the test. Raising one is a decision, not a fix.
+
+| | At most | Checked by |
+|---|---|---|
+| App on disk, with everything in it | 600,000 bytes | `build-mac.sh`, `link.sh` |
+| Memory while waiting, hidden overlay included, and again after 30 pictures | 25 MB | `run.sh --test` |
+| Processor in 3 seconds of waiting | 1 ms | `run.sh --test` |
+
+There is no timer unless a delayed capture or the preview needs one. The picture of the screen leaves memory when its PNG is made, the PNG when the preview closes.
 
 ## Speed
 

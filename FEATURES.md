@@ -37,5 +37,5 @@ Left out on purpose: Shottr's own cloud, licences, reminders to buy, telemetry a
 
 ## Different from Shottr
 
-- **Cmd+Shift+S** captures an area out of the box.
+- **Cmd+Shift+S** captures an area out of the box. The other captures have no shortcut until one is set.
 - The picture is on the clipboard when the mouse button comes up. Every finished change in the editor replaces it, and closing asks nothing.

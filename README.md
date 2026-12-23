@@ -1,0 +1,34 @@
+<img src="logo/clottr-wordmark.svg" alt="clottr" height="64">
+
+A small, fast screenshot tool for macOS 15 and later on Apple silicon, written in [Blood](https://blood-lang.org).
+
+Press **⇧⌘S**, drag, and paste. The picture is on the clipboard when the mouse button comes up.
+
+| While dragging | |
+|---|---|
+| Shift | square |
+| Option | snap to edges nearby |
+| Space | move the selection |
+| Command | slow pointer |
+| Arrows or WASD, with Shift | move by 1 or 10 pixels |
+| Z | ten times larger |
+| L | lens on or off |
+| Space before dragging | choose a window |
+| Return | the whole screen |
+| Escape | never mind |
+
+clottr lives in the menu bar. It asks for one permission, screen recording, and talks to nobody.
+
+## Build
+
+Compile on Linux with Blood 0.0.19 and Clang, then link on a Mac with Apple's command line tools:
+
+```sh
+tools/build-mac.sh out/mac   # on Linux
+out/mac/link.sh              # on the Mac, makes clottr.app
+out/mac/run.sh --test        # opens nothing, about 15 seconds
+```
+
+`blood test core` tests everything that needs no Mac.
+
+What it will do is in [FEATURES.md](FEATURES.md), how it works in [DESIGN.md](DESIGN.md), and what was read to write it in [ORIGINS.md](ORIGINS.md). MIT license.
