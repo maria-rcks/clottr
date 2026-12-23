@@ -1,4 +1,5 @@
-/// Everything clottr calls in macOS, declared once.
+/// Everything clottr calls in macOS, declared once. Behind every message stands who gets it: `-` for an
+/// object of that class, `+` for the class itself. tools/messages.py checks that.
 namespace clottr
 
 /// Any Objective-C object, class or Core Foundation reference. Zero is nil.
@@ -55,21 +56,21 @@ pub shareable extern service Mac {
     @objc_class("SCStreamConfiguration") fn config_class() -> Obj
     @objc_class("SCScreenshotManager") fn shot_class() -> Obj
     @objc_block("once") fn pair_block(f: (Option<Obj>, Option<Obj>) -> ()) -> objc.OnceBlock<fn(Option<Obj>, Option<Obj>) -> ()>
-    @objc("getShareableContentExcludingDesktopWindows:onScreenWindowsOnly:completionHandler:") fn content(cls: Obj, no_desktop: bool, on_screen: bool, done: objc.OnceBlock<fn(Option<Obj>, Option<Obj>) -> ()>)
-    @objc("displays") fn displays(content: Obj) -> Obj
-    @objc("applications") fn applications(content: Obj) -> Obj
-    @objc("processID") fn process_id(app: Obj) -> i32
-    @objc("displayID") fn display_id(display: Obj) -> u32
-    @objc("frame") fn frame(o: Obj) -> Rect
-    @objc("initWithDisplay:excludingApplications:exceptingWindows:") fn init_filter(f: Obj, display: Obj, apps: Obj, windows: Obj) -> Obj
-    @objc("pointPixelScale") fn pixel_scale(f: Obj) -> f32
-    @objc("setWidth:") fn set_width(c: Obj, w: u64)
-    @objc("setHeight:") fn set_height(c: Obj, h: u64)
-    @objc("setShowsCursor:") fn set_shows_cursor(c: Obj, on: bool)
-    @objc("setPixelFormat:") fn set_pixel_format(c: Obj, format: u32)
-    @objc("setColorSpaceName:") fn set_color_space_name(c: Obj, name: Obj)
-    @objc("setCaptureResolution:") fn set_resolution(c: Obj, kind: i64)
-    @objc("captureSampleBufferWithFilter:configuration:completionHandler:") fn shoot(cls: Obj, filter: Obj, config: Obj, done: objc.OnceBlock<fn(Option<Obj>, Option<Obj>) -> ()>)
+    @objc("getShareableContentExcludingDesktopWindows:onScreenWindowsOnly:completionHandler:") fn content(cls: Obj, no_desktop: bool, on_screen: bool, done: objc.OnceBlock<fn(Option<Obj>, Option<Obj>) -> ()>) // +SCShareableContent
+    @objc("displays") fn displays(content: Obj) -> Obj // -SCShareableContent
+    @objc("applications") fn applications(content: Obj) -> Obj // -SCShareableContent
+    @objc("processID") fn process_id(app: Obj) -> i32 // -SCRunningApplication
+    @objc("displayID") fn display_id(display: Obj) -> u32 // -SCDisplay
+    @objc("frame") fn frame(o: Obj) -> Rect // -SCDisplay -SCWindow -NSScreen
+    @objc("initWithDisplay:excludingApplications:exceptingWindows:") fn init_filter(f: Obj, display: Obj, apps: Obj, windows: Obj) -> Obj // -SCContentFilter
+    @objc("pointPixelScale") fn pixel_scale(f: Obj) -> f32 // -SCContentFilter
+    @objc("setWidth:") fn set_width(c: Obj, w: u64) // -SCStreamConfiguration
+    @objc("setHeight:") fn set_height(c: Obj, h: u64) // -SCStreamConfiguration
+    @objc("setShowsCursor:") fn set_shows_cursor(c: Obj, on: bool) // -SCStreamConfiguration
+    @objc("setPixelFormat:") fn set_pixel_format(c: Obj, format: u32) // -SCStreamConfiguration
+    @objc("setColorSpaceName:") fn set_color_space_name(c: Obj, name: Obj) // -SCStreamConfiguration
+    @objc("setCaptureResolution:") fn set_resolution(c: Obj, kind: i64) // -SCStreamConfiguration
+    @objc("captureSampleBufferWithFilter:configuration:completionHandler:") fn shoot(cls: Obj, filter: Obj, config: Obj, done: objc.OnceBlock<fn(Option<Obj>, Option<Obj>) -> ()>) // +SCScreenshotManager
     fn image_of(sample: Obj) -> Option<Obj> = "CMSampleBufferGetImageBuffer"
     fn surface_of(image: Obj) -> Option<Obj> = "CVPixelBufferGetIOSurface"
     fn lock(surface: Obj, options: u32, seed: u64) -> i32 = "IOSurfaceLock"
@@ -93,22 +94,22 @@ pub shareable extern service Mac {
     // clipboard
     @objc_class("NSPasteboard") fn board_class() -> Obj
     @objc_class("NSMutableData") fn data_class() -> Obj
-    @objc("pasteboardWithUniqueName") fn private_board(cls: Obj) -> Obj
-    @objc("clearContents") fn clear_board(b: Obj) -> i64
-    @objc("setData:forType:") fn set_data(b: Obj, data: Obj, kind: Obj) -> bool
-    @objc("dataForType:") fn data_for(b: Obj, kind: Obj) -> Option<Obj>
-    @objc("releaseGlobally") fn end_board(b: Obj)
-    @objc("dataWithBytes:length:") fn data_with(cls: Obj, bytes: u64, size: u64) -> Obj
-    @objc("bytes") fn bytes(data: Obj) -> u64
-    @objc("length") fn length(data: Obj) -> u64
+    @objc("pasteboardWithUniqueName") fn private_board(cls: Obj) -> Obj // +NSPasteboard
+    @objc("clearContents") fn clear_board(b: Obj) -> i64 // -NSPasteboard
+    @objc("setData:forType:") fn set_data(b: Obj, data: Obj, kind: Obj) -> bool // -NSPasteboard
+    @objc("dataForType:") fn data_for(b: Obj, kind: Obj) -> Option<Obj> // -NSPasteboard
+    @objc("releaseGlobally") fn end_board(b: Obj) // -NSPasteboard
+    @objc("dataWithBytes:length:") fn data_with(cls: Obj, bytes: u64, size: u64) -> Obj // +NSMutableData
+    @objc("bytes") fn bytes(data: Obj) -> u64 // -NSMutableData
+    @objc("length") fn length(data: Obj) -> u64 // -NSMutableData
 
     // objects
     @objc_class("NSString") fn string_class() -> Obj
     @objc_class("NSURL") fn url_class() -> Obj
     @objc_class("NSDate") fn date_class() -> Obj
-    @objc("stringWithUTF8String:") fn string(cls: Obj, text: std.ffi.CStr) -> Obj
-    @objc("fileURLWithPath:") fn file_url(cls: Obj, path: Obj) -> Obj
-    @objc("dateWithTimeIntervalSinceNow:") fn soon(cls: Obj, seconds: f64) -> Obj
+    @objc("stringWithUTF8String:") fn string(cls: Obj, text: std.ffi.CStr) -> Obj // +NSString
+    @objc("fileURLWithPath:") fn file_url(cls: Obj, path: Obj) -> Obj // +NSURL
+    @objc("dateWithTimeIntervalSinceNow:") fn soon(cls: Obj, seconds: f64) -> Obj // +NSDate
     fn pid() -> i32 = "getpid"
     @objc_class("NSMutableArray") fn array_class() -> Obj
     @objc_class("NSApplication") fn app_class() -> Obj
@@ -116,46 +117,46 @@ pub shareable extern service Mac {
     @objc_class("NSColor") fn color_class() -> Obj
     @objc_class("CALayer") fn layer_class() -> Obj
     @objc_class("CATransaction") fn transaction_class() -> Obj
-    @objc("alloc") fn alloc(cls: Obj) -> Obj
-    @objc("new") fn new(cls: Obj) -> Obj
-    @objc("count") fn count(list: Obj) -> u64
-    @objc("objectAtIndex:") fn at(list: Obj, i: u64) -> Obj
-    @objc("addObject:") fn add(list: Obj, o: Obj)
-    @objc("UTF8String") fn utf8(s: Obj) -> std.ffi.Ptr<u8>
-    @objc("localizedDescription") fn describe(e: Obj) -> Obj
+    @objc("alloc") fn alloc(cls: Obj) -> Obj // +NSObject
+    @objc("new") fn new(cls: Obj) -> Obj // +NSObject
+    @objc("count") fn count(list: Obj) -> u64 // -NSMutableArray
+    @objc("objectAtIndex:") fn at(list: Obj, i: u64) -> Obj // -NSMutableArray
+    @objc("addObject:") fn add(list: Obj, o: Obj) // -NSMutableArray
+    @objc("UTF8String") fn utf8(s: Obj) -> std.ffi.Ptr<u8> // -NSString
+    @objc("localizedDescription") fn describe(e: Obj) -> Obj // -NSError
 
     // windows and layers
-    @objc("sharedApplication") fn app(cls: Obj) -> Obj
-    @objc("setActivationPolicy:") fn set_policy(app: Obj, policy: i64) -> bool
-    @objc("initWithContentRect:styleMask:backing:defer:") fn init_window(w: Obj, move frame: Rect, style: u64, backing: u64, later: bool) -> Obj
-    @objc("setLevel:") fn set_level(w: Obj, level: i64)
-    @objc("setOpaque:") fn set_opaque(o: Obj, on: bool)
-    @objc("setHasShadow:") fn set_has_shadow(w: Obj, on: bool)
-    @objc("setBackgroundColor:") fn set_window_color(w: Obj, color: Obj)
-    @objc("setCollectionBehavior:") fn set_behavior(w: Obj, flags: u64)
-    @objc("setAnimationBehavior:") fn set_animation(w: Obj, kind: i64)
-    @objc("clearColor") fn clear(cls: Obj) -> Obj
-    @objc("contentView") fn content_view(w: Obj) -> Obj
-    @objc("setWantsLayer:") fn set_wants_layer(v: Obj, on: bool)
-    @objc("layer") fn layer(o: Obj) -> Obj
-    @objc("addSublayer:") fn add_layer(l: Obj, child: Obj)
-    @objc("setFrame:") fn set_frame(l: Obj, move frame: Rect)
-    @objc("setContents:") fn set_contents(l: Obj, contents: Obj)
-    @objc("begin") fn begin(cls: Obj)
-    @objc("commit") fn commit(cls: Obj)
-    @objc("flush") fn flush(cls: Obj)
-    @objc("setDisableActions:") fn no_animations(cls: Obj, on: bool)
-    @objc("setBackgroundColor:") fn set_layer_color(l: Obj, color: Obj)
-    @objc("setBorderColor:") fn set_border_color(l: Obj, color: Obj)
-    @objc("setBorderWidth:") fn set_border_width(l: Obj, w: f64)
+    @objc("sharedApplication") fn app(cls: Obj) -> Obj // +NSApplication
+    @objc("setActivationPolicy:") fn set_policy(app: Obj, policy: i64) -> bool // -NSApplication
+    @objc("initWithContentRect:styleMask:backing:defer:") fn init_window(w: Obj, move frame: Rect, style: u64, backing: u64, later: bool) -> Obj // -NSPanel
+    @objc("setLevel:") fn set_level(w: Obj, level: i64) // -NSPanel
+    @objc("setOpaque:") fn set_opaque(o: Obj, on: bool) // -NSPanel
+    @objc("setHasShadow:") fn set_has_shadow(w: Obj, on: bool) // -NSPanel
+    @objc("setBackgroundColor:") fn set_window_color(w: Obj, color: Obj) // -NSPanel
+    @objc("setCollectionBehavior:") fn set_behavior(w: Obj, flags: u64) // -NSPanel
+    @objc("setAnimationBehavior:") fn set_animation(w: Obj, kind: i64) // -NSPanel
+    @objc("clearColor") fn clear(cls: Obj) -> Obj // +NSColor
+    @objc("contentView") fn content_view(w: Obj) -> Obj // -NSPanel
+    @objc("setWantsLayer:") fn set_wants_layer(v: Obj, on: bool) // -NSView
+    @objc("layer") fn layer(o: Obj) -> Obj // -NSView
+    @objc("addSublayer:") fn add_layer(l: Obj, child: Obj) // -CALayer
+    @objc("setFrame:") fn set_frame(l: Obj, move frame: Rect) // -CALayer -NSView
+    @objc("setContents:") fn set_contents(l: Obj, contents: Obj) // -CALayer
+    @objc("begin") fn begin(cls: Obj) // +CATransaction
+    @objc("commit") fn commit(cls: Obj) // +CATransaction
+    @objc("flush") fn flush(cls: Obj) // +CATransaction
+    @objc("setDisableActions:") fn no_animations(cls: Obj, on: bool) // +CATransaction
+    @objc("setBackgroundColor:") fn set_layer_color(l: Obj, color: Obj) // -CALayer
+    @objc("setBorderColor:") fn set_border_color(l: Obj, color: Obj) // -CALayer
+    @objc("setBorderWidth:") fn set_border_width(l: Obj, w: f64) // -CALayer
     fn rgba(r: f64, g: f64, b: f64, a: f64) -> Obj = "CGColorCreateSRGB"
-    @objc("setIgnoresMouseEvents:") fn ignore_mouse(w: Obj, on: bool)
-    @objc("orderFrontRegardless") fn show(w: Obj)
-    @objc("orderOut:") fn hide(w: Obj, sender: u64)
-    @objc("finishLaunching") fn finish_launching(app: Obj)
-    @objc("nextEventMatchingMask:untilDate:inMode:dequeue:") fn next_event(app: Obj, mask: u64, until: Obj, mode: Obj, take: bool) -> Option<Obj>
-    @objc("sendEvent:") fn dispatch(app: Obj, event: Obj)
-    @objc("isVisible") fn is_visible(w: Obj) -> bool
+    @objc("setIgnoresMouseEvents:") fn ignore_mouse(w: Obj, on: bool) // -NSPanel
+    @objc("orderFrontRegardless") fn show(w: Obj) // -NSPanel
+    @objc("orderOut:") fn hide(w: Obj, sender: u64) // -NSPanel
+    @objc("finishLaunching") fn finish_launching(app: Obj) // -NSApplication
+    @objc("nextEventMatchingMask:untilDate:inMode:dequeue:") fn next_event(app: Obj, mask: u64, until: Obj, mode: Obj, take: bool) -> Option<Obj> // -NSApplication
+    @objc("sendEvent:") fn dispatch(app: Obj, event: Obj) // -NSApplication
+    @objc("isVisible") fn is_visible(w: Obj) -> bool // -NSPanel
 
     // the app's own class for buttons, shortcuts and the clipboard
     fn class_pair(parent: Obj, name: std.ffi.CStr, extra: u64) -> Obj = "objc_allocateClassPair"
@@ -170,6 +171,7 @@ pub shareable extern service Mac {
     @c_symbol("clottr_screens") fn on_screens() -> std.ffi.CFn<fn(Obj, Obj, Obj) -> ()>
     @c_symbol("clottr_provide") fn on_provide() -> std.ffi.CFn<fn(Obj, Obj, Obj, Obj) -> ()>
     @c_symbol("clottr_yes") fn on_yes() -> std.ffi.CFn<fn(Obj, Obj) -> bool>
+    @c_symbol("clottr_step") fn on_step() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>) -> ()>
     @c_symbol("clottr_shot") fn on_shot() -> std.ffi.CFn<fn(u64) -> ()>
     @c_symbol("clottr_encode") fn on_encode() -> std.ffi.CFn<fn(u64) -> ()>
     @c_symbol("clottr_encoded") fn on_encoded() -> std.ffi.CFn<fn(u64) -> ()>
@@ -180,9 +182,9 @@ pub shareable extern service Mac {
     fn window_png(px: u64, count: u64, w: u64, h: u64, row: u64, reach: u64, scale: u64) -> u64 = "clottr_window"
     fn apply(n: u64, queue: u64, data: u64, call: std.ffi.CFn<fn(u64, u64) -> ()>) = "dispatch_apply_f"
     @c_symbol("clottr_strip") fn on_strip() -> std.ffi.CFn<fn(u64, u64) -> ()>
-    @objc("initWithBytes:length:") fn init_data(d: Obj, @ptr bytes: [u8], size: u64) -> Obj
-    @objc("appendBytes:length:") fn append(d: Obj, @ptr bytes: [u8], size: u64)
-    @objc("appendData:") fn append_data(d: Obj, more: Obj)
+    @objc("initWithBytes:length:") fn init_data(d: Obj, @ptr bytes: [u8], size: u64) -> Obj // -NSMutableData
+    @objc("appendBytes:length:") fn append(d: Obj, @ptr bytes: [u8], size: u64) // -NSMutableData
+    @objc("appendData:") fn append_data(d: Obj, more: Obj) // -NSMutableData
     fn best_edges(at: u64, count: u64, w: u64, h: u64, row: u64, reach: i64, mut area: Spot) = "clottr_snap"
     // The compiler keeps a callback only when something takes its address.
     @c_symbol("clottr_strip_of") fn keep_strip() -> std.ffi.CFn<fn([u32], u64, u64, u64, Spot, bool, u64, u64, u64) -> ()>
@@ -198,166 +200,166 @@ pub shareable extern service Mac {
 
     // events
     @objc_class("NSEvent") fn event_class() -> Obj
-    @objc("mouseLocation") fn mouse(cls: Obj) -> Spot2
-    @objc("modifierFlags") fn flags_now(cls: Obj) -> u64
-    @objc("type") fn kind(e: Obj) -> u64
-    @objc("keyCode") fn key_code(e: Obj) -> u16
-    @objc("window") fn event_window(e: Obj) -> u64
-    @objc("charactersIgnoringModifiers") fn key_text(e: Obj) -> Obj
-    @objc("isARepeat") fn is_repeat(e: Obj) -> bool
-    @objc("otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:") fn own_event(cls: Obj, kind: u64, move at: Spot2, flags: u64, time: f64, window: i64, context: u64, subtype: i16, a: i64, b: i64) -> Obj
-    @objc("postEvent:atStart:") fn post(app: Obj, e: Obj, first: bool)
-    @objc("distantFuture") fn never(cls: Obj) -> Obj
-    @objc("terminate:") fn quit(app: Obj, sender: u64)
-    @objc("activateIgnoringOtherApps:") fn activate(app: Obj, always: bool)
+    @objc("mouseLocation") fn mouse(cls: Obj) -> Spot2 // +NSEvent
+    @objc("modifierFlags") fn flags_now(cls: Obj) -> u64 // +NSEvent -NSEvent
+    @objc("type") fn kind(e: Obj) -> u64 // -NSEvent
+    @objc("keyCode") fn key_code(e: Obj) -> u16 // -NSEvent
+    @objc("window") fn event_window(e: Obj) -> u64 // -NSEvent
+    @objc("charactersIgnoringModifiers") fn key_text(e: Obj) -> Obj // -NSEvent
+    @objc("isARepeat") fn is_repeat(e: Obj) -> bool // -NSEvent
+    @objc("otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:") fn own_event(cls: Obj, kind: u64, move at: Spot2, flags: u64, time: f64, window: i64, context: u64, subtype: i16, a: i64, b: i64) -> Obj // +NSEvent
+    @objc("postEvent:atStart:") fn post(app: Obj, e: Obj, first: bool) // -NSApplication
+    @objc("distantFuture") fn never(cls: Obj) -> Obj // +NSDate
+    @objc("terminate:") fn quit(app: Obj, sender: u64) // -NSApplication
+    @objc("activateIgnoringOtherApps:") fn activate(app: Obj, always: bool) // -NSApplication
     fn warp(move to: Spot2) -> i32 = "CGWarpMouseCursorPosition"
     fn tie_mouse(on: bool) -> i32 = "CGAssociateMouseAndMouseCursorPosition"
     @objc_class("NSCursor") fn cursor_class() -> Obj
-    @objc("crosshairCursor") fn crosshair(cls: Obj) -> Obj
-    @objc("arrowCursor") fn arrow(cls: Obj) -> Obj
-    @objc("set") fn use_cursor(c: Obj)
+    @objc("crosshairCursor") fn crosshair(cls: Obj) -> Obj // +NSCursor
+    @objc("arrowCursor") fn arrow(cls: Obj) -> Obj // +NSCursor
+    @objc("set") fn use_cursor(c: Obj) // -NSCursor
     @objc_class("NSNotificationCenter") fn center_class() -> Obj
-    @objc("defaultCenter") fn center(cls: Obj) -> Obj
-    @objc("addObserver:selector:name:object:") fn observe(c: Obj, who: Obj, sel: Obj, name: Obj, from: u64)
+    @objc("defaultCenter") fn center(cls: Obj) -> Obj // +NSNotificationCenter
+    @objc("addObserver:selector:name:object:") fn observe(c: Obj, who: Obj, sel: Obj, name: Obj, from: u64) // -NSNotificationCenter
 
     // screens
     @objc_class("NSScreen") fn screen_class() -> Obj
-    @objc("screens") fn screens(cls: Obj) -> Obj
-    @objc("backingScaleFactor") fn backing(s: Obj) -> f64
-    @objc("visibleFrame") fn free_frame(s: Obj) -> Rect
-    @objc("deviceDescription") fn description(s: Obj) -> Obj
-    @objc("objectForKey:") fn get(d: Obj, key: Obj) -> Option<Obj>
-    @objc("setObject:forKey:") fn put(d: Obj, value: Obj, key: Obj)
-    @objc("unsignedIntValue") fn number(n: Obj) -> u32
-    @objc("doubleValue") fn real(n: Obj) -> f64
-    @objc("numberWithDouble:") fn real_number(cls: Obj, v: f64) -> Obj
-    @objc("numberWithBool:") fn yes_number(cls: Obj, v: bool) -> Obj
+    @objc("screens") fn screens(cls: Obj) -> Obj // +NSScreen
+    @objc("backingScaleFactor") fn backing(s: Obj) -> f64 // -NSScreen
+    @objc("visibleFrame") fn free_frame(s: Obj) -> Rect // -NSScreen
+    @objc("deviceDescription") fn description(s: Obj) -> Obj // -NSScreen
+    @objc("objectForKey:") fn get(d: Obj, key: Obj) -> Option<Obj> // -NSDictionary
+    @objc("setObject:forKey:") fn put(d: Obj, value: Obj, key: Obj) // -NSMutableDictionary
+    @objc("unsignedIntValue") fn number(n: Obj) -> u32 // -NSNumber
+    @objc("doubleValue") fn real(n: Obj) -> f64 // -NSNumber
+    @objc("numberWithDouble:") fn real_number(cls: Obj, v: f64) -> Obj // +NSNumber
+    @objc("numberWithBool:") fn yes_number(cls: Obj, v: bool) -> Obj // +NSNumber
     @objc_class("NSNumber") fn number_class() -> Obj
     @objc_class("NSMutableDictionary") fn dictionary_class() -> Obj
 
     // windows of other apps
     fn window_list(options: u32, near: u32) -> Option<Obj> = "CGWindowListCopyWindowInfo"
     fn rect_from(d: Obj, mut out: Rect) -> bool = "CGRectMakeWithDictionaryRepresentation"
-    @objc("windows") fn windows(content: Obj) -> Obj
-    @objc("windowID") fn window_id(w: Obj) -> u32
-    @objc("initWithDesktopIndependentWindow:") fn init_window_filter(f: Obj, window: Obj) -> Obj
-    @objc("setIgnoreShadowsSingleWindow:") fn set_no_shadow(c: Obj, on: bool)
+    @objc("windows") fn windows(content: Obj) -> Obj // -SCShareableContent
+    @objc("windowID") fn window_id(w: Obj) -> u32 // -SCWindow
+    @objc("initWithDesktopIndependentWindow:") fn init_window_filter(f: Obj, window: Obj) -> Obj // -SCContentFilter
+    @objc("setIgnoreShadowsSingleWindow:") fn set_no_shadow(c: Obj, on: bool) // -SCStreamConfiguration
 
     // more of windows and layers
-    @objc("makeKeyAndOrderFront:") fn show_key(w: Obj, sender: u64)
-    @objc("setAcceptsMouseMovedEvents:") fn set_moves(w: Obj, on: bool)
-    @objc("setReleasedWhenClosed:") fn set_released(w: Obj, on: bool)
-    @objc("setTitle:") fn set_title(o: Obj, t: Obj)
-    @objc("setAppearance:") fn set_appearance(o: Obj, a: Obj)
+    @objc("makeKeyAndOrderFront:") fn show_key(w: Obj, sender: u64) // -NSPanel
+    @objc("setAcceptsMouseMovedEvents:") fn set_moves(w: Obj, on: bool) // -NSPanel
+    @objc("setReleasedWhenClosed:") fn set_released(w: Obj, on: bool) // -NSPanel
+    @objc("setTitle:") fn set_title(o: Obj, t: Obj) // -NSWindow -NSButton
+    @objc("setAppearance:") fn set_appearance(o: Obj, a: Obj) // -NSWindow
     @objc_class("NSAppearance") fn appearance_class() -> Obj
-    @objc("appearanceNamed:") fn appearance(cls: Obj, name: Obj) -> Obj
-    @objc("center") fn place_middle(w: Obj)
-    @objc("setFrame:display:") fn set_window_frame(w: Obj, move f: Rect, now: bool)
-    @objc("close") fn close(w: Obj)
-    @objc("addSubview:") fn add_view(v: Obj, child: Obj)
-    @objc("addTrackingArea:") fn add_tracking(v: Obj, t: Obj)
+    @objc("appearanceNamed:") fn appearance(cls: Obj, name: Obj) -> Obj // +NSAppearance
+    @objc("center") fn place_middle(w: Obj) // -NSWindow
+    @objc("setFrame:display:") fn set_window_frame(w: Obj, move f: Rect, now: bool) // -NSPanel
+    @objc("close") fn close(w: Obj) // -NSPanel
+    @objc("addSubview:") fn add_view(v: Obj, child: Obj) // -NSView
+    @objc("addTrackingArea:") fn add_tracking(v: Obj, t: Obj) // -NSView
     @objc_class("NSTrackingArea") fn tracking_class() -> Obj
-    @objc("initWithRect:options:owner:userInfo:") fn init_tracking(t: Obj, move r: Rect, options: u64, owner: Obj, info: u64) -> Obj
-    @objc("setGeometryFlipped:") fn set_flipped(l: Obj, on: bool)
-    @objc("setMasksToBounds:") fn set_clip(l: Obj, on: bool)
-    @objc("setOpacity:") fn set_opacity(l: Obj, v: f32)
+    @objc("initWithRect:options:owner:userInfo:") fn init_tracking(t: Obj, move r: Rect, options: u64, owner: Obj, info: u64) -> Obj // -NSTrackingArea
+    @objc("setGeometryFlipped:") fn set_flipped(l: Obj, on: bool) // -CALayer
+    @objc("setMasksToBounds:") fn set_clip(l: Obj, on: bool) // -CALayer
+    @objc("setOpacity:") fn set_opacity(l: Obj, v: f32) // -CALayer
     @objc_class("NSImageSymbolConfiguration") fn symbol_style_class() -> Obj
-    @objc("configurationWithPaletteColors:") fn symbol_colors(cls: Obj, colors: Obj) -> Obj
-    @objc("imageWithSymbolConfiguration:") fn styled(i: Obj, style: Obj) -> Obj
-    @objc("whiteColor") fn white(cls: Obj) -> Obj
-    @objc("dataWithBytes:length:") fn data_of(cls: Obj, @ptr bytes: [u8], size: u64) -> Obj
-    @objc("setCornerRadius:") fn set_radius(l: Obj, r: f64)
-    @objc("setHidden:") fn set_hidden(o: Obj, on: bool)
-    @objc("setMagnificationFilter:") fn set_enlarge(l: Obj, how: Obj)
-    @objc("setContentsScale:") fn set_contents_scale(l: Obj, s: f64)
-    @objc("setContents:") fn clear_contents(l: Obj, none: u64)
-    @objc("setContentsGravity:") fn set_gravity(l: Obj, how: Obj)
+    @objc("configurationWithPaletteColors:") fn symbol_colors(cls: Obj, colors: Obj) -> Obj // +NSImageSymbolConfiguration
+    @objc("imageWithSymbolConfiguration:") fn styled(i: Obj, style: Obj) -> Obj // -NSImage
+    @objc("whiteColor") fn white(cls: Obj) -> Obj // +NSColor
+    @objc("dataWithBytes:length:") fn data_of(cls: Obj, @ptr bytes: [u8], size: u64) -> Obj // +NSMutableData
+    @objc("setCornerRadius:") fn set_radius(l: Obj, r: f64) // -CALayer
+    @objc("setHidden:") fn set_hidden(o: Obj, on: bool) // -CALayer
+    @objc("setMagnificationFilter:") fn set_enlarge(l: Obj, how: Obj) // -CALayer
+    @objc("setContentsScale:") fn set_contents_scale(l: Obj, s: f64) // -CATextLayer
+    @objc("setContents:") fn clear_contents(l: Obj, none: u64) // -CALayer
+    @objc("setContentsGravity:") fn set_gravity(l: Obj, how: Obj) // -CALayer
     @objc_class("CATextLayer") fn text_class() -> Obj
-    @objc("setString:") fn set_text(l: Obj, s: Obj)
-    @objc("setFont:") fn set_font(l: Obj, f: Obj)
-    @objc("setFontSize:") fn set_font_size(l: Obj, s: f64)
-    @objc("setForegroundColor:") fn set_ink(l: Obj, c: Obj)
-    @objc("setAlignmentMode:") fn set_align(l: Obj, how: Obj)
+    @objc("setString:") fn set_text(l: Obj, s: Obj) // -CATextLayer
+    @objc("setFont:") fn set_font(l: Obj, f: Obj) // -CATextLayer
+    @objc("setFontSize:") fn set_font_size(l: Obj, s: f64) // -CATextLayer
+    @objc("setForegroundColor:") fn set_ink(l: Obj, c: Obj) // -CATextLayer
+    @objc("setAlignmentMode:") fn set_align(l: Obj, how: Obj) // -CATextLayer
     @objc_class("NSFont") fn font_class() -> Obj
-    @objc("monospacedDigitSystemFontOfSize:weight:") fn digits(cls: Obj, size: f64, weight: f64) -> Obj
+    @objc("monospacedDigitSystemFontOfSize:weight:") fn digits(cls: Obj, size: f64, weight: f64) -> Obj // +NSFont
 
     // dragging out
     @objc_class("NSDraggingItem") fn drag_class() -> Obj
-    @objc("initWithPasteboardWriter:") fn init_drag(d: Obj, what: Obj) -> Obj
-    @objc("setDraggingFrame:contents:") fn set_drag_frame(d: Obj, move f: Rect, contents: Obj)
-    @objc("beginDraggingSessionWithItems:event:source:") fn begin_drag(v: Obj, items: Obj, e: Obj, source: Obj) -> Obj
-    @objc("initWithCGImage:size:") fn init_cg_image(i: Obj, image: Obj, move s: Spot2) -> Obj
-    @objc("locationInWindow") fn event_place(e: Obj) -> Spot2
+    @objc("initWithPasteboardWriter:") fn init_drag(d: Obj, what: Obj) -> Obj // -NSDraggingItem
+    @objc("setDraggingFrame:contents:") fn set_drag_frame(d: Obj, move f: Rect, contents: Obj) // -NSDraggingItem
+    @objc("beginDraggingSessionWithItems:event:source:") fn begin_drag(v: Obj, items: Obj, e: Obj, source: Obj) -> Obj // -NSView
+    @objc("initWithCGImage:size:") fn init_cg_image(i: Obj, image: Obj, move s: Spot2) -> Obj // -NSImage
+    @objc("locationInWindow") fn event_place(e: Obj) -> Spot2 // -NSEvent
     @c_symbol("clottr_drag_kind") fn on_drag_kind() -> std.ffi.CFn<fn(Obj, Obj, Obj, i64) -> u64>
     fn temp_folder() -> Obj = "NSTemporaryDirectory"
 
     // menu bar, menu and controls
     @objc_class("NSStatusBar") fn bar_class() -> Obj
-    @objc("systemStatusBar") fn bar(cls: Obj) -> Obj
-    @objc("statusItemWithLength:") fn bar_item(b: Obj, length: f64) -> Obj
-    @objc("button") fn button(i: Obj) -> Obj
-    @objc("setMenu:") fn set_menu(i: Obj, m: Obj)
+    @objc("systemStatusBar") fn bar(cls: Obj) -> Obj // +NSStatusBar
+    @objc("statusItemWithLength:") fn bar_item(b: Obj, length: f64) -> Obj // -NSStatusBar
+    @objc("button") fn button(i: Obj) -> Obj // -NSStatusItem
+    @objc("setMenu:") fn set_menu(i: Obj, m: Obj) // -NSStatusItem
     @objc_class("NSMenu") fn menu_class() -> Obj
     @objc_class("NSMenuItem") fn item_class() -> Obj
-    @objc("separatorItem") fn separator(cls: Obj) -> Obj
-    @objc("addItem:") fn add_item(m: Obj, i: Obj)
-    @objc("initWithTitle:action:keyEquivalent:") fn init_item(i: Obj, title: Obj, action: Obj, key: Obj) -> Obj
-    @objc("setKeyEquivalent:") fn set_item_key(i: Obj, key: Obj)
-    @objc("setKeyEquivalentModifierMask:") fn set_item_mods(i: Obj, mods: u64)
-    @objc("setTarget:") fn set_target(o: Obj, t: Obj)
-    @objc("setAction:") fn set_action(o: Obj, a: Obj)
-    @objc("setTag:") fn set_tag(o: Obj, t: i64)
-    @objc("tag") fn tag(o: Obj) -> i64
+    @objc("separatorItem") fn separator(cls: Obj) -> Obj // +NSMenuItem
+    @objc("addItem:") fn add_item(m: Obj, i: Obj) // -NSMenu
+    @objc("initWithTitle:action:keyEquivalent:") fn init_item(i: Obj, title: Obj, action: Obj, key: Obj) -> Obj // -NSMenuItem
+    @objc("setKeyEquivalent:") fn set_item_key(i: Obj, key: Obj) // -NSMenuItem
+    @objc("setKeyEquivalentModifierMask:") fn set_item_mods(i: Obj, mods: u64) // -NSMenuItem
+    @objc("setTarget:") fn set_target(o: Obj, t: Obj) // -NSControl -NSMenuItem
+    @objc("setAction:") fn set_action(o: Obj, a: Obj) // -NSControl -NSMenuItem
+    @objc("setTag:") fn set_tag(o: Obj, t: i64) // -NSControl -NSMenuItem
+    @objc("tag") fn tag(o: Obj) -> i64 // -NSControl -NSMenuItem
     @objc_class("NSImage") fn image_class() -> Obj
-    @objc("initWithData:") fn init_image(i: Obj, d: Obj) -> Option<Obj>
-    @objc("setTemplate:") fn set_template(i: Obj, on: bool)
-    @objc("setSize:") fn set_image_size(i: Obj, move s: Spot2)
-    @objc("setImage:") fn set_image(o: Obj, i: Obj)
-    @objc("imageWithSystemSymbolName:accessibilityDescription:") fn symbol(cls: Obj, name: Obj, spoken: Obj) -> Option<Obj>
+    @objc("initWithData:") fn init_image(i: Obj, d: Obj) -> Option<Obj> // -NSImage
+    @objc("setTemplate:") fn set_template(i: Obj, on: bool) // -NSImage
+    @objc("setSize:") fn set_image_size(i: Obj, move s: Spot2) // -NSImage
+    @objc("setImage:") fn set_image(o: Obj, i: Obj) // -NSButton
+    @objc("imageWithSystemSymbolName:accessibilityDescription:") fn symbol(cls: Obj, name: Obj, spoken: Obj) -> Option<Obj> // +NSImage
     @objc_class("NSWindow") fn window_class() -> Obj
     @objc_class("NSButton") fn button_class() -> Obj
     @objc_class("NSTextField") fn field_class() -> Obj
     @objc_class("NSPopUpButton") fn choice_class() -> Obj
-    @objc("buttonWithTitle:target:action:") fn push_button(cls: Obj, title: Obj, target: Obj, action: Obj) -> Obj
-    @objc("buttonWithImage:target:action:") fn image_button(cls: Obj, image: Obj, target: Obj, action: Obj) -> Obj
-    @objc("checkboxWithTitle:target:action:") fn check_box(cls: Obj, title: Obj, target: Obj, action: Obj) -> Obj
-    @objc("labelWithString:") fn label(cls: Obj, text: Obj) -> Obj
-    @objc("textFieldWithString:") fn field(cls: Obj, text: Obj) -> Obj
-    @objc("setAlignment:") fn set_text_align(o: Obj, how: i64)
-    @objc("initWithFrame:pullsDown:") fn init_choice(c: Obj, move f: Rect, down: bool) -> Obj
-    @objc("addItemWithTitle:") fn add_choice(c: Obj, t: Obj)
-    @objc("selectItemAtIndex:") fn choose(c: Obj, i: i64)
-    @objc("indexOfSelectedItem") fn chosen(c: Obj) -> i64
-    @objc("setState:") fn set_state(o: Obj, s: i64)
-    @objc("state") fn state(o: Obj) -> i64
-    @objc("stringValue") fn string_value(o: Obj) -> Obj
-    @objc("setBordered:") fn set_bordered(o: Obj, on: bool)
+    @objc("buttonWithTitle:target:action:") fn push_button(cls: Obj, title: Obj, target: Obj, action: Obj) -> Obj // +NSButton
+    @objc("buttonWithImage:target:action:") fn image_button(cls: Obj, image: Obj, target: Obj, action: Obj) -> Obj // +NSButton
+    @objc("checkboxWithTitle:target:action:") fn check_box(cls: Obj, title: Obj, target: Obj, action: Obj) -> Obj // +NSButton
+    @objc("labelWithString:") fn label(cls: Obj, text: Obj) -> Obj // +NSTextField
+    @objc("textFieldWithString:") fn field(cls: Obj, text: Obj) -> Obj // +NSTextField
+    @objc("setAlignment:") fn set_text_align(o: Obj, how: i64) // -NSTextField
+    @objc("initWithFrame:pullsDown:") fn init_choice(c: Obj, move f: Rect, down: bool) -> Obj // -NSPopUpButton
+    @objc("addItemWithTitle:") fn add_choice(c: Obj, t: Obj) // -NSPopUpButton
+    @objc("selectItemAtIndex:") fn choose(c: Obj, i: i64) // -NSPopUpButton
+    @objc("indexOfSelectedItem") fn chosen(c: Obj) -> i64 // -NSPopUpButton
+    @objc("setState:") fn set_state(o: Obj, s: i64) // -NSButton
+    @objc("state") fn state(o: Obj) -> i64 // -NSButton
+    @objc("stringValue") fn string_value(o: Obj) -> Obj // -NSTextField
+    @objc("setBordered:") fn set_bordered(o: Obj, on: bool) // -NSButton
     @objc_class("NSOpenPanel") fn open_class() -> Obj
-    @objc("openPanel") fn open_panel(cls: Obj) -> Obj
-    @objc("setCanChooseFiles:") fn choose_files(p: Obj, on: bool)
-    @objc("setCanChooseDirectories:") fn choose_folders(p: Obj, on: bool)
-    @objc("setCanCreateDirectories:") fn create_folders(p: Obj, on: bool)
-    @objc("runModal") fn run_modal(p: Obj) -> i64
-    @objc("URL") fn url_of(p: Obj) -> Option<Obj>
-    @objc("path") fn path(u: Obj) -> Obj
+    @objc("openPanel") fn open_panel(cls: Obj) -> Obj // +NSOpenPanel
+    @objc("setCanChooseFiles:") fn choose_files(p: Obj, on: bool) // -NSOpenPanel
+    @objc("setCanChooseDirectories:") fn choose_folders(p: Obj, on: bool) // -NSOpenPanel
+    @objc("setCanCreateDirectories:") fn create_folders(p: Obj, on: bool) // -NSOpenPanel
+    @objc("runModal") fn run_modal(p: Obj) -> i64 // -NSOpenPanel
+    @objc("URL") fn url_of(p: Obj) -> Option<Obj> // -NSOpenPanel
+    @objc("path") fn path(u: Obj) -> Obj // -NSURL
     @objc_class("NSWorkspace") fn workspace_class() -> Obj
-    @objc("sharedWorkspace") fn workspace(cls: Obj) -> Obj
-    @objc("openURL:") fn open_url(w: Obj, u: Obj) -> bool
-    @objc("URLWithString:") fn url(cls: Obj, s: Obj) -> Obj
-    @objc("selectFile:inFileViewerRootedAtPath:") fn reveal(w: Obj, file: Obj, root: Obj) -> bool
+    @objc("sharedWorkspace") fn workspace(cls: Obj) -> Obj // +NSWorkspace
+    @objc("openURL:") fn open_url(w: Obj, u: Obj) -> bool // -NSWorkspace
+    @objc("URLWithString:") fn url(cls: Obj, s: Obj) -> Obj // +NSURL
+    @objc("selectFile:inFileViewerRootedAtPath:") fn reveal(w: Obj, file: Obj, root: Obj) -> bool // -NSWorkspace
     @objc_class("SMAppService") fn service_class() -> Obj
-    @objc("mainAppService") fn own_service(cls: Obj) -> Obj
-    @objc("status") fn service_status(s: Obj) -> i64
-    @objc("registerAndReturnError:") fn login_on(s: Obj, error: u64) -> bool
-    @objc("unregisterAndReturnError:") fn login_off(s: Obj, error: u64) -> bool
+    @objc("mainAppService") fn own_service(cls: Obj) -> Obj // +SMAppService
+    @objc("status") fn service_status(s: Obj) -> i64 // -SMAppService
+    @objc("registerAndReturnError:") fn login_on(s: Obj, error: u64) -> bool // -SMAppService
+    @objc("unregisterAndReturnError:") fn login_off(s: Obj, error: u64) -> bool // -SMAppService
 
     // clipboard, files and settings
-    @objc("generalPasteboard") fn general_board(cls: Obj) -> Obj
-    @objc("declareTypes:owner:") fn claim(b: Obj, kinds: Obj, owner: Obj) -> i64
-    @objc("changeCount") fn changes(b: Obj) -> i64
+    @objc("generalPasteboard") fn general_board(cls: Obj) -> Obj // +NSPasteboard
+    @objc("declareTypes:owner:") fn claim(b: Obj, kinds: Obj, owner: Obj) -> i64 // -NSPasteboard
+    @objc("changeCount") fn changes(b: Obj) -> i64 // -NSPasteboard
     @objc_class("NSBitmapImageRep") fn bitmap_class() -> Obj
-    @objc("imageRepWithData:") fn bitmap(cls: Obj, d: Obj) -> Option<Obj>
-    @objc("TIFFRepresentation") fn tiff(b: Obj) -> Obj
+    @objc("imageRepWithData:") fn bitmap(cls: Obj, d: Obj) -> Option<Obj> // +NSBitmapImageRep
+    @objc("TIFFRepresentation") fn tiff(b: Obj) -> Obj // -NSBitmapImageRep
     fn picture_source(data: Obj, options: u64) -> Option<Obj> = "CGImageSourceCreateWithData"
     fn small_picture(source: Obj, index: u64, options: Obj) -> Option<Obj> = "CGImageSourceCreateThumbnailAtIndex"
     @c_symbol("kCGImageSourceCreateThumbnailFromImageAlways") fn key_always() -> std.ffi.Ptr<Obj>
@@ -366,20 +368,20 @@ pub shareable extern service Mac {
     fn image_width(i: Obj) -> u64 = "CGImageGetWidth"
     fn image_height(i: Obj) -> u64 = "CGImageGetHeight"
     fn add_image_with(writer: Obj, image: Obj, options: Obj) = "CGImageDestinationAddImage"
-    @objc("writeToFile:atomically:") fn write_file(d: Obj, path: Obj, safely: bool) -> bool
+    @objc("writeToFile:atomically:") fn write_file(d: Obj, path: Obj, safely: bool) -> bool // -NSMutableData
     @objc_class("NSFileManager") fn files_class() -> Obj
-    @objc("defaultManager") fn files(cls: Obj) -> Obj
-    @objc("fileExistsAtPath:") fn exists(f: Obj, path: Obj) -> bool
-    @objc("createDirectoryAtPath:withIntermediateDirectories:attributes:error:") fn make_folder(f: Obj, path: Obj, parents: bool, attributes: u64, error: u64) -> bool
+    @objc("defaultManager") fn files(cls: Obj) -> Obj // +NSFileManager
+    @objc("fileExistsAtPath:") fn exists(f: Obj, path: Obj) -> bool // -NSFileManager
+    @objc("createDirectoryAtPath:withIntermediateDirectories:attributes:error:") fn make_folder(f: Obj, path: Obj, parents: bool, attributes: u64, error: u64) -> bool // -NSFileManager
     fn folders(which: u64, domain: u64, full: bool) -> Obj = "NSSearchPathForDirectoriesInDomains"
     @objc_class("NSUserDefaults") fn defaults_class() -> Obj
-    @objc("standardUserDefaults") fn defaults(cls: Obj) -> Obj
-    @objc("stringForKey:") fn saved_text(d: Obj, key: Obj) -> Option<Obj>
-    @objc("setObject:forKey:") fn save_text(d: Obj, value: Obj, key: Obj)
-    @objc("initWithBytes:length:encoding:") fn init_string(s: Obj, @ptr text: [u8], size: u64, encoding: u64) -> Obj
-    @objc("uppercaseString") fn upper(s: Obj) -> Obj
-    @objc("lowercaseString") fn lower(s: Obj) -> Obj
-    @objc("autorelease") fn autorelease(o: Obj) -> Obj
+    @objc("standardUserDefaults") fn defaults(cls: Obj) -> Obj // +NSUserDefaults
+    @objc("stringForKey:") fn saved_text(d: Obj, key: Obj) -> Option<Obj> // -NSUserDefaults
+    @objc("setObject:forKey:") fn save_text(d: Obj, value: Obj, key: Obj) // -NSUserDefaults
+    @objc("initWithBytes:length:encoding:") fn init_string(s: Obj, @ptr text: [u8], size: u64, encoding: u64) -> Obj // -NSString
+    @objc("uppercaseString") fn upper(s: Obj) -> Obj // -NSString
+    @objc("lowercaseString") fn lower(s: Obj) -> Obj // -NSString
+    @objc("autorelease") fn autorelease(o: Obj) -> Obj // -NSObject
 }
 
 /// Reads up to 400 bytes of an NSString, enough for names and errors.
