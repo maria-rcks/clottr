@@ -9,6 +9,8 @@
 	<key>CFBundlePackageType</key><string>APPL</string>
 	<key>CFBundleShortVersionString</key><string>0.1.0</string>
 	<key>CFBundleVersion</key><string>1</string>
+	<!-- Blood keeps freed blocks for every thread, and loses them when a thread of macOS's own ends. -->
+	<key>LSEnvironment</key><dict><key>BLOOD_RT_NOCACHE</key><string>1</string></dict>
 	<key>LSMinimumSystemVersion</key><string>15.0</string>
 	<key>LSUIElement</key><true/>
 	<key>NSScreenCaptureUsageDescription</key><string>clottr takes a picture of your screen when you press its shortcut.</string>

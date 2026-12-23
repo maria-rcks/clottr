@@ -84,6 +84,12 @@ priv fn check_waiting(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe,
     say(memory <= MOST_MEMORY, "waiting takes ${mb(memory)} MB, at most ${MOST_MEMORY / 1_000_000}")
 }
 
+/// Lets the app come to rest, as after real use.
+priv fn rest(mut a: App, ns: u64) needs { Mac, std.Unsafe, objc.BlockRuntime } {
+    let end = std.perf.now_ns() + ns
+    while std.perf.now_ns() < end { turn(mut a, end) }
+}
+
 priv fn check_clipboard(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, objc.BlockRuntime } {
     let whole = whole_of(a)
     let claims: Vec<u64> = []
@@ -92,9 +98,15 @@ priv fn check_clipboard(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsaf
     let good = true
     a.prefs.copy = true
     a.prefs.preview = false
-    for i in 0u64..30 {
+    let after: Vec<u64> = []
+    for i in 0u64..60 {
+        // The app has a pool for every turn of its loop. A picture here gets the same.
+        let pool = Mac.pool_push()
+        defer Mac.pool_pop(pool)
+        // The second half repeats the first, to tell a leak from memory kept for the next time.
+        if i == 30 { rest(mut a, 900_000_000); after.push(memory_now()) }
         let .Some(p) = made_up(whole.w.to_u64(), whole.h.to_u64()) else { return say(false, "picture in shared memory") }
-        let area = if i < 15 { whole } else { core.Area { x: 200, y: 200, w: 1200, h: 800 } }
+        let area = if i % 30 < 15 { whole } else { core.Area { x: 200, y: 200, w: 1200, h: 800 } }
         send_off(mut a, p, 0, area, false, std.perf.now_ns())
         // Every third time, paste before the PNG can be ready.
         if i % 3 == 2 { good = good && pasted(a, area.w.to_u64(), area.h.to_u64()) }
@@ -102,10 +114,13 @@ priv fn check_clipboard(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsaf
         good = good && pasted(a, area.w.to_u64(), area.h.to_u64())
         if i % 3 == 2 { continue }
         claims.push(j.claimed - j.released)
-        if i < 15 { readies.push(j.ready - j.released) } else { small.push(j.ready - j.released) }
+        if i % 30 < 15 { readies.push(j.ready - j.released) } else { small.push(j.ready - j.released) }
     }
-    let failed = say(good, "30 pictures pasted back at the right size, 10 of them asked for at once")
+    rest(mut a, 900_000_000)
+    after.push(memory_now())
+    let failed = say(good, "60 pictures pasted back at the right size, 20 of them asked for at once")
     failed += say(Mac.data_for(a.board, ns("public.tiff")) is .Some(_), "the same picture as TIFF")
+    failed += say(after[1] <= after[0] + 1_000_000, "${mb(after[0])} MB after 30 pictures, ${mb(after[1])} MB after 60, at most 1 MB more")
     tell("mouse up until the clipboard is ours: ${spread(mut claims)}")
     tell("mouse up until 1200x800 is ready to paste: ${spread(mut small)}")
     tell("mouse up until ${whole.w}x${whole.h} is ready to paste: ${spread(mut readies)}")
@@ -191,7 +206,7 @@ priv fn check_memory(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, 
     let failed = say(left <= MOST_MEMORY, "after all pictures ${mb(left)} MB are left, at most ${MOST_MEMORY / 1_000_000}")
     // run.sh reads this line and lets macOS say what they are.
     std.sys.Stdio.eprintln("      holding still as process ${Mac.pid()}")
-    let look = std.perf.now_ns() + 2_500_000_000
+    let look = std.perf.now_ns() + 5_000_000_000
     while std.perf.now_ns() < look { turn(mut a, look) }
     failed
 }
@@ -211,6 +226,8 @@ priv fn wait_idle() -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, objc.BlockRun
 pub fn run_step(ctx: Option<std.ffi.Ptr<u8>>) {
     let .Some(p) = ctx else { return }
     provide { std.sys.Host, std.Unsafe, Mac, objc.BlockSys, objc.DarwinBlockRuntime } {
+        let pool = Mac.pool_push()
+        defer Mac.pool_pop(pool)
         let at = std.ffi.MutPtr.from_raw<Step>(p.raw())
         let s = at.read()
         let taken = s.app

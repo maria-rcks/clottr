@@ -1,6 +1,6 @@
 #!/bin/bash
 # Runs clottr.app the way Finder would, in the background, and prints what it says:
-#   ./run.sh --test         everything with nothing shown but a menu bar icon, about 17 seconds
+#   ./run.sh --test         everything with nothing shown but a menu bar icon, about 20 seconds
 #   ./run.sh --show         the windows for about two seconds, photographed to /tmp/clottr-*.png
 #   ./run.sh --permission   may it record the screen?
 #   ./run.sh --ask          asks macOS for that, once
@@ -27,10 +27,14 @@ if [ "${1:-}" = --test ]; then
   start idle &
   idle > "$logs/idle-says" & measured=$!
   start test & tested=$!
-  if pid=$(process test still); then footprint -p "$pid" > "$logs/kinds" 2>&1; fi
+  if pid=$(process test still); then
+    footprint -p "$pid" > "$logs/kinds" 2>&1
+    heap -s "$pid" 2>/dev/null | grep -A 30 "COUNT" | head -28 > "$logs/heap"
+  fi
   wait $tested; wait $measured; idle_ok=$?
   cat "$logs/test"
   echo "What the memory left at the end is, by kind:"; head -40 "$logs/kinds" 2>/dev/null
+  echo "The 25 largest kinds on the heap:"; cat "$logs/heap" 2>/dev/null
   echo "Waiting, seen from outside:"; cat "$logs/idle-says"
   wait
   [ $idle_ok = 0 ] && grep -q "^RESULT: all good" "$logs/test" && echo "ALL GOOD" || { echo "FAILED"; exit 1; }

@@ -327,6 +327,8 @@ priv fn tidy_soon(mut a: App) { a.tidy_at = std.perf.now_ns() + 700_000_000 }
 priv fn job_done(mut a: App, job: u64) needs { Mac, std.Unsafe } {
     let j = end_job(job, a.hand)
     a.jobs -= 1
+    // The picture can be pasted by now, so this keeps nobody waiting.
+    tidy()
     tidy_soon(mut a)
     a.finished = .Some(j)
     if j.data == 0 { return }
