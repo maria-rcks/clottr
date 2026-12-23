@@ -1,10 +1,11 @@
-"""Checks every message clottr sends: messages.py app/sys.blood out/messages.txt PARTS.o... [-- linked]
+"""Checks everything clottr asks of macOS: messages.py app/sys.blood out/messages.txt PARTS.o... [-- linked]
 
 Reads who gets each message from app/sys.blood and writes the list that link.sh holds against the real
 classes on the Mac. Fails if a message has no receiver, if the linked program sends one that isn't
 listed, or if the code reaches a selector by counting from another one: Apple's linker sorts them, so
-that ends at the wrong one."""
-import re, subprocess, sys
+that ends at the wrong one. Every symbol the linked program leaves open has to be declared in
+app/sys.blood or named in tools/runtime-symbols.txt, which holds what Blood's runtime needs."""
+import pathlib, re, subprocess, sys
 
 def out(*command):
     return subprocess.run(command, capture_output=True, text=True, check=True).stdout
@@ -56,6 +57,15 @@ if linked:
     sent = set(re.findall(r'^[0-9a-f]+\s+(\S+)$', out('llvm-objdump', '--macho', '--section=__TEXT,__objc_methname', linked), re.M))
     # The runtime and Blood's own package send these themselves.
     for s in sorted(sent - listed - {'UTF8String', 'description', 'isKindOfClass:', 'name', 'reason', 'respondsToSelector:'}): faults.append(f'{s} is sent but not listed')
+if linked:
+    text = open(sys_file).read()
+    known = {'_' + n for n in re.findall(r'\) (?:-> [^=\n]+ )?= "(\w+)"', text) + re.findall(r'@c_symbol\("(\w+)"\)', text)}
+    known |= {'_OBJC_CLASS_$_' + n for n in re.findall(r'@objc_class\("(\w+)"\)', text)}
+    known |= set(pathlib.Path(__file__).with_name('runtime-symbols.txt').read_text().split())
+    open_ones = set(out('llvm-nm', '-u', '-j', linked).split())
+    for s in sorted(open_ones - known): faults.append(f'{s} is neither declared nor known to be in macOS')
+    for s in sorted(open_ones):
+        if s.startswith('_clottr_') or s.startswith('_blood'): faults.append(f'{s} is our own and missing')
 for f in faults: print('FAIL ', f)
 print(f'{len(lines)} messages listed with their receivers, {slots} selectors in the code, all reached by name' if not faults else f'{len(faults)} faults')
 sys.exit(1 if faults else 0)

@@ -1,6 +1,7 @@
 // Holds messages.txt against the real classes: does each one exist, know the message, and take and
-// return what clottr thinks? Sends nothing. This runs while linking and isn't part of clottr.
+// return what clottr thinks? Sends nothing but `alloc`. This runs while linking and isn't part of clottr.
 #import <Foundation/Foundation.h>
+#import <objc/message.h>
 #import <objc/runtime.h>
 
 // One letter for how a value travels: w 8-byte word, d, f, B, i, s, R rectangle, P point or size, v nothing.
@@ -28,6 +29,11 @@ int main(int argc, char **argv) {
             Class cls = objc_getClass(p[1].UTF8String);
             SEL sel = sel_registerName(p[2].UTF8String);
             Method m = !cls ? NULL : [p[0] isEqual:@"+"] ? class_getClassMethod(cls, sel) : class_getInstanceMethod(cls, sel);
+            // Some classes, like NSString, hand out an object of another class that does the work.
+            if (cls && !m && [p[2] hasPrefix:@"init"]) {
+                id one = ((id (*)(id, SEL))objc_msgSend)((id)cls, @selector(alloc));
+                m = class_getInstanceMethod(object_getClass(one), sel);
+            }
             if (!m) { bad++; printf("FAIL  %s%s has no %s\n", p[0].UTF8String, p[1].UTF8String, cls ? p[2].UTF8String : "class here"); continue; }
             NSMutableString *real = [NSMutableString string];
             char *back = method_copyReturnType(m);

@@ -9,7 +9,7 @@ cp Info.plist $app/
 cp clottr.icns $app/Resources/
 plutil -replace CFBundleVersion -string "${1:-1}" $app/Info.plist
 frameworks="$(printf -- '-framework %s ' AppKit Carbon CoreGraphics CoreMedia CoreVideo ImageIO IOSurface QuartzCore ScreenCaptureKit ServiceManagement VideoToolbox)"
-clang -fobjc-arc -mmacosx-version-min=15.0 messages.m $frameworks -framework Foundation -o messages
+clang -mmacosx-version-min=15.0 messages.m $frameworks -framework Foundation -o messages
 ./messages messages.txt
 clang -O2 -mmacosx-version-min=15.0 -Wl,-dead_strip parts/*.o -lobjc $frameworks -o $app/MacOS/clottr
 strip -x $app/MacOS/clottr
