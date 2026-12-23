@@ -5,7 +5,7 @@ namespace clottr
 const TILE: i64 = 512
 
 @derive(Copy)
-priv struct Tile { layer: Obj, area: core.Area, shown: bool }
+priv struct Tile { layer: Obj, area: core.Area, shown: bool, filled: bool }
 
 /// What the mouse is doing between down and up.
 @derive(Copy, Eq)
@@ -16,6 +16,8 @@ pub struct Editor {
     /// The colored ground, the picture cut to its crop, and what lies on top but isn't part of it.
     ground: Obj, paper: Obj, frame: Obj, knobs: [Obj; 4]
     bar: Obj, lights: Vec<Obj>, tiles: Vec<Tile>
+    /// The original, shown as it is where no mark lies over it.
+    base: Obj, original: Obj
     edit: core.Edit, glass: core.Glass, w: i64, h: i64, scale: f64
     tool: core.Tool, color: u64, size: u64
     /// Which tool of each place in the bar shows, the place being pressed and until when that is short,
@@ -35,9 +37,12 @@ pub enum Outcome { Nothing, Changed, Save, SaveAs, Close }
 const GROUNDS: [(u32, u32); 3] = [(0x2C2C30, 0x141416), (0xE51732, 0x5A0A1C), (0x0A84FF, 0x30D158)]
 
 /// Opens the editor for a PNG. `free` is the screen's free part.
-pub fn open_editor(png: Obj, free: Rect, scale: f64, hand: Obj, quiet: bool) -> Option<Editor> needs { Mac } {
-    let .Some(got) = pixels_of(png) else { return .None }
-    let (px, shape) = move got
+pub fn open_editor(png: Obj, free: Rect, scale: f64, hand: Obj, quiet: bool) -> Option<Editor> needs { Mac, std.Unsafe } {
+    let .Some(base) = surface_of(png) else { return .None }
+    let shape = core.Shape { w: Mac.surface_width(base), h: Mac.surface_height(base), row: surface_row(base) }
+    let _ = Mac.lock(base, 1, 0)
+    let clear = Mac.has_clear(Mac.base(base), surface_count(base), shape.w, shape.h, shape.row)
+    let _ = Mac.unlock(base, 1, 0)
     let room = core.Area { x: 0, y: 0, w: free.w.to_i64(), h: free.h.to_i64() - 28 }
     let a = core.editor_window((shape.w.to_f64() / scale).to_i64(), (shape.h.to_f64() / scale).to_i64(), room)
     let window = Mac.init_window(Mac.alloc(Mac.window_class()), Rect { x: free.x + a.x.to_f64(), y: free.y + free.h - 28.0 - a.bottom().to_f64(), w: a.w.to_f64(), h: a.h.to_f64() }, 1 | 2 | 4 | 8, 2, false)
@@ -46,6 +51,7 @@ pub fn open_editor(png: Obj, free: Rect, scale: f64, hand: Obj, quiet: bool) -> 
     Mac.set_appearance(window, Mac.appearance(Mac.appearance_class(), ns("NSAppearanceNameDarkAqua")))
     Mac.set_least(window, Spot2 { x: core.editor_least().to_f64(), y: 240.0 })
     Mac.set_moves(window, true)
+    Mac.set_restorable(window, false)
     let view = Mac.content_view(window)
     Mac.set_wants_layer(view, true)
     let root = new_layer(Mac.layer(view))
@@ -55,7 +61,9 @@ pub fn open_editor(png: Obj, free: Rect, scale: f64, hand: Obj, quiet: bool) -> 
     let ground = new_layer(root)
     let paper = new_layer(root)
     Mac.set_clip(paper, true)
-    Mac.set_enlarge(paper, ns("nearest"))
+    let original = new_layer(paper)
+    Mac.set_enlarge(original, ns("nearest"))
+    Mac.set_contents(original, base)
     let frame = new_layer(root)
     Mac.set_border_color(frame, color(core.ACCENT, 1.0))
     Mac.set_border_width(frame, 1.0)
@@ -74,7 +82,7 @@ pub fn open_editor(png: Obj, free: Rect, scale: f64, hand: Obj, quiet: bool) -> 
     Mac.set_hidden(shelf, true)
     let e = Editor {
         window, view, hand, root, ground, paper, frame, knobs, bar, lights: [], tiles: [],
-        edit: core.Edit.open(move px, shape), glass: core.Glass { x: 0.0, y: 0.0, zoom: 1.0 }, w: a.w, h: a.h, scale,
+        base, original, edit: core.Edit.of(shape, clear), glass: core.Glass { x: 0.0, y: 0.0, zoom: 1.0 }, w: a.w, h: a.h, scale,
         tool: .Draw(.Arrow), color: 0, size: 1, fronts: [0, 1, 2, 4, 6, 8, 9, 10, 13], pressed: .None, out: .None, shelf, drag: .Nothing, from: core.Pt { x: 0.0, y: 0.0 }, last: core.Pt { x: 0.0, y: 0.0 }, crop: .None,
         field: .None, field_at: core.Pt { x: 0.0, y: 0.0 }, stale: false, quiet, opened: std.perf.now_ns(),
     }
@@ -84,7 +92,7 @@ pub fn open_editor(png: Obj, free: Rect, scale: f64, hand: Obj, quiet: bool) -> 
         while x < shape.w.to_i64() {
             let layer = new_layer(paper)
             Mac.set_enlarge(layer, ns("nearest"))
-            e.tiles.push(Tile { layer, area: core.Area { x, y, w: TILE, h: TILE }.within(shape.area()), shown: false })
+            e.tiles.push(Tile { layer, area: core.Area { x, y, w: TILE, h: TILE }.within(shape.area()), shown: false, filled: false })
             x += TILE
         }
         y += TILE
@@ -94,12 +102,35 @@ pub fn open_editor(png: Obj, free: Rect, scale: f64, hand: Obj, quiet: bool) -> 
     .Some(e)
 }
 
-pub fn close_editor(move e: Editor) needs { Mac } { Mac.close(e.window); Mac.release(e.window) }
+/// Takes the window apart before letting go of it, so that no picture stays even if macOS keeps the
+/// window a little longer. Gives back how many still held window and original.
+pub fn close_editor(move e: Editor) -> (i64, i64) needs { Mac, std.Unsafe } {
+    at_once() {
+        for t in e.tiles { Mac.clear_contents(t.layer, 0) }
+        Mac.clear_contents(e.original, 0)
+        Mac.clear_contents(e.ground, 0)
+        Mac.clear_layers(e.root, 0)
+        Mac.drop_layer(e.root)
+    }
+    Mac.set_content_view(e.window, Mac.autorelease(Mac.new(Mac.view_class())))
+    Mac.close(e.window)
+    Mac.flush(Mac.transaction_class())
+    let held = (Mac.holders(e.window), Mac.holders(e.base))
+    Mac.release(e.base)
+    Mac.release(e.window)
+    held
+}
+
+/// The editor's picture as it would be pasted now. The caller owns the sheet.
+pub fn picture_now(mut e: Editor) -> Option<Sheet> needs { Mac } {
+    let base = e.base
+    finish(base, mut e.edit)
+}
 
 /// Pixels per point at which the picture has the size it had on screen.
 priv fn natural(e: Editor) -> f64 { 1.0 / e.scale }
 
-priv fn refit(mut e: Editor) needs { Mac } {
+priv fn refit(mut e: Editor) needs { Mac, std.Unsafe } {
     let a = Mac.bounds(e.view)
     e.w = a.w.to_i64()
     e.h = a.h.to_i64()
@@ -113,7 +144,7 @@ priv fn refit(mut e: Editor) needs { Mac } {
 }
 
 /// Draws the bar anew. It has few layers and changes only when something is chosen.
-priv fn show_bar(mut e: Editor) needs { Mac } {
+priv fn show_bar(mut e: Editor) needs { Mac, std.Unsafe } {
     at_once() {
         for l in e.lights { Mac.drop_layer(l) }
         e.lights.clear()
@@ -169,7 +200,7 @@ priv fn show_bar(mut e: Editor) needs { Mac } {
 }
 
 /// Shows the relatives of place `i` under it.
-pub fn bring_out(mut e: Editor, i: u64) needs { Mac } {
+pub fn bring_out(mut e: Editor, i: u64) needs { Mac, std.Unsafe } {
     e.pressed = .None
     if core.slots()[i].len() < 2 { return }
     e.out = .Some(i)
@@ -183,13 +214,13 @@ pub fn bring_out(mut e: Editor, i: u64) needs { Mac } {
     }
 }
 
-priv fn put_back(mut e: Editor) needs { Mac } {
+priv fn put_back(mut e: Editor) needs { Mac, std.Unsafe } {
     e.out = .None
     at_once() { Mac.set_hidden(e.shelf, true); Mac.clear_layers(e.shelf, 0) }
 }
 
 /// Takes tool `t` in hand and to the front of its place.
-priv fn take_tool(mut e: Editor, t: u64) needs { Mac } {
+priv fn take_tool(mut e: Editor, t: u64) needs { Mac, std.Unsafe } {
     let slots = core.slots()
     for i in 0..slots.len() { if slots[i].contains(t) { e.fronts[i] = t } }
     e.tool = core.tools()[t].tool
@@ -207,7 +238,7 @@ priv fn on_shelf(e: Editor, x: f64, y: f64) -> Option<u64> {
 }
 
 /// Puts everything where the glass says, and paints tiles that come into sight.
-priv fn lay_out(mut e: Editor) needs { Mac } {
+priv fn lay_out(mut e: Editor) needs { Mac, std.Unsafe } {
     let crop = e.edit.now.crop
     let z = e.glass.zoom
     let top = core.BAR_H.to_f64()
@@ -224,15 +255,26 @@ priv fn lay_out(mut e: Editor) needs { Mac } {
             Mac.set_frame(t.layer, Rect { x, y, w, h })
             let seen = !t.area.within(crop).is_empty() && x + sight.x + w > 0.0 && y + sight.y + h > top && x + sight.x < e.w.to_f64() && y + sight.y < e.h.to_f64()
             if seen && !t.shown {
-                let px = core.painted(e.edit.px, e.edit.shape, e.edit.now.marks, t.area)
-                if image_of_pixels(px, t.area.w.to_u64(), t.area.h.to_u64()) is .Some(image) { Mac.set_contents(t.layer, image); Mac.release(image) }
+                // Only what a mark reaches needs pixels of its own.
+                let needed = core.is_marked(e.edit.shape, e.edit.now.marks, t.area)
+                if needed { if new_surface(t.area.w.to_u64(), t.area.h.to_u64()) is .Some(s) {
+                    let _ = Mac.lock(s, 0, 0)
+                    let base = e.base
+                    paint(base, mut e.edit.now.marks, t.area, Mac.base(s), surface_row(s))
+                    let _ = Mac.unlock(s, 0, 0)
+                    Mac.set_contents(t.layer, s)
+                    Mac.release(s)
+                } } else if t.filled { Mac.clear_contents(t.layer, 0) }
                 e.tiles[i].shown = true
+                e.tiles[i].filled = needed
             } else if !seen && t.shown {
                 // Out of sight, out of memory.
-                Mac.clear_contents(t.layer, 0)
+                if t.filled { Mac.clear_contents(t.layer, 0) }
                 e.tiles[i].shown = false
+                e.tiles[i].filled = false
             }
         }
+        Mac.set_frame(e.original, Rect { x: -crop.x.to_f64() * z, y: -crop.y.to_f64() * z, w: e.edit.shape.w.to_f64() * z, h: e.edit.shape.h.to_f64() * z })
         if e.edit.now.backdrop is .Some(b) {
             let pad = b.pad.to_f64() * z
             Mac.set_radius(e.paper, b.radius.to_f64() * z)
@@ -264,23 +306,22 @@ priv fn lay_out(mut e: Editor) needs { Mac } {
 priv fn spoil(mut e: Editor, a: core.Area) { for i in 0..e.tiles.len() { if !e.tiles[i].area.within(a).is_empty() { e.tiles[i].shown = false } } }
 
 /// The ground with its shadow, taken from the finished picture so that both are the same.
-priv fn show_ground(mut e: Editor) needs { Mac } {
+priv fn show_ground(mut e: Editor) needs { Mac, std.Unsafe } {
     let .Some(b) = e.edit.now.backdrop else { Mac.clear_contents(e.ground, 0); return }
-    let c = e.edit.now.crop
-    let blank = core.Framed { px: Vec.filled((c.w * c.h).to_u64(), 0xff80_8080), shape: core.Shape { w: c.w.to_u64(), h: c.h.to_u64(), row: c.w.to_u64() } }
-    let f = core.on_ground(blank, b)
-    if image_of_pixels(f.px, f.shape.w, f.shape.h) is .Some(image) { at_once() { Mac.set_contents(e.ground, image) }; Mac.release(image) }
+    if ground_alone(e.edit.now.crop, b) is .Some(sheet) {
+        if image_of_sheet(sheet) is .Some(image) { at_once() { Mac.set_contents(e.ground, image) }; Mac.release(image) }
+    }
 }
 
 /// A change is complete. Paints what it touched, and tells whether the clipboard has to follow.
-priv fn finish_change(mut e: Editor) -> Outcome needs { Mac } {
+priv fn finish_change(mut e: Editor) -> Outcome needs { Mac, std.Unsafe } {
     if !e.edit.settle() { lay_out(mut e); return .Nothing }
     e.stale = true
     lay_out(mut e)
     .Changed
 }
 
-priv fn all_again(mut e: Editor) needs { Mac } { spoil(mut e, e.edit.shape.area()); show_ground(mut e); refit(mut e) }
+priv fn all_again(mut e: Editor) needs { Mac, std.Unsafe } { spoil(mut e, e.edit.shape.area()); show_ground(mut e); refit(mut e) }
 
 /// Lines in the picture keep their look at any resolution.
 priv fn thick(e: Editor, kind: core.Kind) -> f32 {
@@ -315,7 +356,7 @@ pub fn end_text(mut e: Editor) -> Outcome needs { Mac, std.Unsafe } {
     finish_change(mut e)
 }
 
-priv fn begin_text(mut e: Editor, p: core.Pt) needs { Mac } {
+priv fn begin_text(mut e: Editor, p: core.Pt) needs { Mac, std.Unsafe } {
     let size = thick(e, .Text).to_f64() * e.glass.zoom
     let (x, y) = e.glass.place(p)
     let f = Mac.field(Mac.field_class(), ns(""))
@@ -361,7 +402,7 @@ priv fn replace(mut e: Editor, i: u64, move m: core.Mark) {
     e.edit.now.marks[i] = move m
 }
 
-priv fn remove_chosen(mut e: Editor) -> Outcome needs { Mac } {
+priv fn remove_chosen(mut e: Editor) -> Outcome needs { Mac, std.Unsafe } {
     let .Some(i) = e.edit.chosen else { return .Nothing }
     e.edit.remember()
     spoil(mut e, e.edit.touched(e.edit.now.marks[i]))
@@ -372,7 +413,7 @@ priv fn remove_chosen(mut e: Editor) -> Outcome needs { Mac } {
     finish_change(mut e)
 }
 
-priv fn step_back(mut e: Editor, back: bool) -> Outcome needs { Mac } {
+priv fn step_back(mut e: Editor, back: bool) -> Outcome needs { Mac, std.Unsafe } {
     let went = if back { e.edit.undo() } else { e.edit.redo() }
     if !went { return .Nothing }
     e.stale = true
@@ -380,7 +421,7 @@ priv fn step_back(mut e: Editor, back: bool) -> Outcome needs { Mac } {
     .Changed
 }
 
-pub fn next_ground(mut e: Editor) -> Outcome needs { Mac } {
+pub fn next_ground(mut e: Editor) -> Outcome needs { Mac, std.Unsafe } {
     let at: u64 = 0
     if e.edit.now.backdrop is .Some(b) { for i in 0u64..3 { if GROUNDS[i].0 == b.from { at = i + 1 } } }
     e.edit.remember()
@@ -465,7 +506,7 @@ pub fn mouse_down(mut e: Editor, x: f64, y: f64) -> Outcome needs { Mac, std.Uns
     .Nothing
 }
 
-pub fn mouse_moved(mut e: Editor, x: f64, y: f64, flags: u64) needs { Mac } {
+pub fn mouse_moved(mut e: Editor, x: f64, y: f64, flags: u64) needs { Mac, std.Unsafe } {
     let p = e.glass.pixel(x, y - core.BAR_H.to_f64())
     let shift = flags & SHIFT != 0
     match e.drag {
@@ -498,7 +539,7 @@ pub fn mouse_moved(mut e: Editor, x: f64, y: f64, flags: u64) needs { Mac } {
     lay_out(mut e)
 }
 
-pub fn mouse_up(mut e: Editor) -> Outcome needs { Mac } {
+pub fn mouse_up(mut e: Editor) -> Outcome needs { Mac, std.Unsafe } {
     let was = e.drag
     e.drag = .Nothing
     match was {
@@ -637,7 +678,7 @@ pub fn field_key(event: Obj) -> bool needs { Mac, std.Unsafe } {
 }
 
 /// The window may have been resized by its edge.
-pub fn editor_resized(mut e: Editor) needs { Mac } {
+pub fn editor_resized(mut e: Editor) needs { Mac, std.Unsafe } {
     let a = Mac.bounds(e.view)
     if a.w.to_i64() != e.w || a.h.to_i64() != e.h { refit(mut e) }
 }

@@ -181,8 +181,26 @@ pub shareable extern service Mac {
     fn map(at: u64, size: u64, may: i32, how: i32, file: i32, from: i64) -> u64 = "mmap"
     fn unmap(at: u64, size: u64) -> i32 = "munmap"
     fn png_at(px: u64, count: u64, w: u64, h: u64, row: u64, area: Spot, alpha: bool, scale: u64) -> u64 = "clottr_png"
-    fn png_of(@ptr px: [u32], count: u64, w: u64, h: u64, row: u64, area: Spot, alpha: bool, scale: u64) -> u64 = "clottr_png"
-    fn window_png(px: u64, count: u64, w: u64, h: u64, row: u64, reach: u64, scale: u64) -> u64 = "clottr_window"
+    fn paint(px: u64, count: u64, w: u64, h: u64, row: u64, marks: u64, view: Spot, out: u64, out_n: u64, out_row: u64) = "clottr_paint"
+    fn window_frame(px: u64, count: u64, w: u64, h: u64, row: u64, reach: u64, room: u64, room_n: u64, out: u64, out_n: u64) = "clottr_frame"
+    fn ground(px: u64, count: u64, w: u64, h: u64, b: Ground, room: u64, room_n: u64, out: u64, out_n: u64) = "clottr_ground"
+    fn half(px: u64, count: u64, w: u64, h: u64, out: u64, out_n: u64) = "clottr_half"
+    fn has_clear(px: u64, count: u64, w: u64, h: u64, row: u64) -> bool = "clottr_clear"
+    @c_symbol("clottr_paint") fn keep_paint() -> std.ffi.CFn<fn([u32], u64, u64, u64, u64, Spot, mut [u32], u64) -> ()>
+    @c_symbol("clottr_frame") fn keep_frame() -> std.ffi.CFn<fn([u32], u64, u64, u64, u64, mut [u32], mut [u32]) -> ()>
+    @c_symbol("clottr_ground") fn keep_ground() -> std.ffi.CFn<fn([u32], u64, u64, Ground, mut [u32], mut [u32]) -> ()>
+    @c_symbol("clottr_half") fn keep_half() -> std.ffi.CFn<fn([u32], u64, u64, mut [u32]) -> ()>
+    @c_symbol("clottr_clear") fn keep_clear() -> std.ffi.CFn<fn([u32], u64, u64, u64) -> bool>
+    @c_symbol("clottr_unmap") fn on_unmap() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    fn provider_of(info: u64, at: u64, size: u64, done: std.ffi.CFn<fn(u64, u64, u64) -> ()>) -> Obj = "CGDataProviderCreateWithData"
+    fn create_surface(how: Obj) -> Option<Obj> = "IOSurfaceCreate"
+    fn set_surface(s: Obj, key: Obj, value: Obj) = "IOSurfaceSetValue"
+    fn space_list(space: Obj) -> Option<Obj> = "CGColorSpaceCopyPropertyList"
+    @c_symbol("kIOSurfaceWidth") fn surface_w() -> std.ffi.Ptr<Obj>
+    @c_symbol("kIOSurfaceHeight") fn surface_h() -> std.ffi.Ptr<Obj>
+    @c_symbol("kIOSurfaceBytesPerElement") fn surface_bytes() -> std.ffi.Ptr<Obj>
+    @c_symbol("kIOSurfacePixelFormat") fn surface_format() -> std.ffi.Ptr<Obj>
+    fn holders(o: Obj) -> i64 = "CFGetRetainCount"
     fn apply(n: u64, queue: u64, data: u64, call: std.ffi.CFn<fn(u64, u64) -> ()>) = "dispatch_apply_f"
     @c_symbol("clottr_strip") fn on_strip() -> std.ffi.CFn<fn(u64, u64) -> ()>
     @objc("initWithCapacity:") fn init_capacity(d: Obj, size: u64) -> Obj // -NSMutableData
@@ -192,7 +210,6 @@ pub shareable extern service Mac {
     // The compiler keeps a callback only when something takes its address.
     @c_symbol("clottr_strip_of") fn keep_strip() -> std.ffi.CFn<fn([u32], u64, u64, u64, Spot, bool, u64, u64, mut [u8], mut [u32], mut [u32], mut [u8], u64) -> ()>
     @c_symbol("clottr_png") fn keep_png() -> std.ffi.CFn<fn(u64, u64, u64, u64, u64, Spot, bool, u64) -> u64>
-    @c_symbol("clottr_window") fn keep_window() -> std.ffi.CFn<fn([u32], u64, u64, u64, u64, u64) -> u64>
     @c_symbol("clottr_snap") fn keep_snap() -> std.ffi.CFn<fn([u32], u64, u64, u64, i64, mut Spot) -> ()>
     @c_symbol("_dispatch_main_q") fn main_queue() -> std.ffi.Ptr<u8>
     fn work_queue(quality: i64, flags: u64) -> Obj = "dispatch_get_global_queue"
@@ -303,7 +320,7 @@ pub shareable extern service Mac {
     fn gray_space() -> Obj = "CGColorSpaceCreateDeviceGray"
     fn color_space(name: Obj) -> Obj = "CGColorSpaceCreateWithName"
     fn bitmap_of_bytes(@ptr mut to: [u8], w: u64, h: u64, bits: u64, row: u64, space: Obj, info: u32) -> Option<Obj> = "CGBitmapContextCreate"
-    fn bitmap_of_pixels(@ptr mut to: [u32], w: u64, h: u64, bits: u64, row: u64, space: Obj, info: u32) -> Option<Obj> = "CGBitmapContextCreate"
+    fn bitmap_at(to: u64, w: u64, h: u64, bits: u64, row: u64, space: Obj, info: u32) -> Option<Obj> = "CGBitmapContextCreate"
     fn fill_gray(c: Obj, gray: f64, alpha: f64) = "CGContextSetGrayFillColor"
     fn text_at(c: Obj, x: f64, y: f64) = "CGContextSetTextPosition"
     fn draw_image(c: Obj, move at: Rect, image: Obj) = "CGContextDrawImage"
@@ -328,6 +345,9 @@ pub shareable extern service Mac {
     @objc("setContentMinSize:") fn set_least(w: Obj, move s: Spot2) // -NSWindow
     @objc("setSublayers:") fn clear_layers(l: Obj, none: u64) // -CALayer
     @objc("removeFromSuperlayer") fn drop_layer(l: Obj) // -CALayer
+    @objc_class("NSView") fn view_class() -> Obj
+    @objc("setContentView:") fn set_content_view(w: Obj, v: Obj) // -NSWindow
+    @objc("setRestorable:") fn set_restorable(w: Obj, on: bool) // -NSWindow
     @objc("isMiniaturized") fn is_small(w: Obj) -> bool // -NSWindow
     @objc("bounds") fn bounds(v: Obj) -> Rect // -NSView
     @objc_class("NSSavePanel") fn save_class() -> Obj

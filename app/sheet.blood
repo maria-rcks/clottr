@@ -1,0 +1,131 @@
+/// Pixels outside of malloc. Pictures are large and short-lived, and blocks of that size leave malloc
+/// with memory it doesn't give back. A surface can be shown by layers as it is, a sheet is plain memory.
+namespace clottr
+
+/// A mapping with `w` by `h` pixels, line after line. All zero at first.
+@derive(Copy)
+pub struct Sheet { at: u64, size: u64, w: u64, h: u64 }
+
+pub fn new_sheet(w: u64, h: u64) -> Option<Sheet> needs { Mac } {
+    let size = paged(w * h * 4)
+    let at = Mac.map(0, size, 3, 0x1002, -1, 0)
+    if at == 0 || at == std.u64.MAX { .None } else { .Some(Sheet { at, size, w, h }) }
+}
+pub fn drop_sheet(s: Sheet) needs { Mac } { let _ = Mac.unmap(s.at, s.size) }
+
+@c_fn("clottr_unmap")
+pub fn unmap_image(_info: u64, at: u64, size: u64) { provide { Mac } { let _ = Mac.unmap(at, size) } }
+
+/// Takes the sheet over. It goes when the last user of the image does.
+pub fn image_of_sheet(s: Sheet) -> Option<Obj> needs { Mac } {
+    let from = Mac.provider_of(0, s.at, s.size, Mac.on_unmap())
+    let space = Mac.color_space(ns("kCGColorSpaceSRGB"))
+    let image = Mac.new_image(s.w, s.h, 8, 32, s.w * 4, space, 8194, from, 0, false, 0)
+    Mac.release(space)
+    Mac.release(from)
+    image
+}
+
+/// Shared memory in sRGB that layers show without a copy. The caller owns it.
+pub fn new_surface(w: u64, h: u64) -> Option<Obj> needs { Mac, std.Unsafe } {
+    let how = Mac.autorelease(Mac.new(Mac.dictionary_class()))
+    let number = Mac.number_class()
+    Mac.put(how, Mac.real_number(number, w.to_f64()), Mac.surface_w().read())
+    Mac.put(how, Mac.real_number(number, h.to_f64()), Mac.surface_h().read())
+    Mac.put(how, Mac.real_number(number, 4.0), Mac.surface_bytes().read())
+    Mac.put(how, Mac.real_number(number, BGRA.to_f64()), Mac.surface_format().read())
+    let .Some(s) = Mac.create_surface(how) else { return .None }
+    let space = Mac.color_space(ns("kCGColorSpaceSRGB"))
+    if Mac.space_list(space) is .Some(list) { Mac.set_surface(s, ns("IOSurfaceColorSpace"), list); Mac.release(list) }
+    Mac.release(space)
+    .Some(s)
+}
+
+/// Pixels from one line of a surface to the next, and how many can be read from its start.
+pub fn surface_row(s: Obj) -> u64 needs { Mac } { Mac.row_bytes(s) / 4 }
+pub fn surface_count(s: Obj) -> u64 needs { Mac } { surface_row(s) * (Mac.surface_height(s) - 1) + Mac.surface_width(s) }
+
+// What follows is called with addresses and sees slices.
+
+@c_fn("clottr_paint")
+pub fn paint_at(px: [u32], w: u64, h: u64, row: u64, marks: u64, view: Spot, mut out: [u32], out_row: u64) {
+    // The list is lent for the call.
+    let list = std.hot.box_take<Vec<core.Mark>>(marks)
+    core.painted_into(px, core.Shape { w, h, row }, list, core.Area { x: view.x, y: view.y, w: view.w, h: view.h }, mut out, out_row)
+    std.hot.box_put<Vec<core.Mark>>(marks, move list)
+}
+
+@c_fn("clottr_frame")
+pub fn frame_at(px: [u32], w: u64, h: u64, row: u64, reach: u64, mut room: [u32], mut out: [u32]) { core.framed_into(px, core.Shape { w, h, row }, reach, mut room, mut out) }
+
+@repr(C) @derive(Copy)
+pub struct Ground { pad: i64, radius: f64, from: u32, to: u32 }
+
+@c_fn("clottr_ground")
+pub fn ground_at(px: [u32], w: u64, h: u64, b: Ground, mut room: [u32], mut out: [u32]) {
+    core.on_ground_into(px, core.Shape { w, h, row: w }, core.Backdrop { pad: b.pad, radius: b.radius.to_f32(), from: b.from, to: b.to }, mut room, mut out)
+}
+
+@c_fn("clottr_half")
+pub fn half_at(px: [u32], w: u64, h: u64, mut out: [u32]) { core.halved_into(px, core.Shape { w, h, row: w }, mut out) }
+
+@c_fn("clottr_clear")
+pub fn clear_at(px: [u32], w: u64, h: u64, row: u64) -> bool { core.is_clear(px, core.Shape { w, h, row }) }
+
+/// Paints the part `view` of the surface with `marks` into memory at `out`.
+pub fn paint(base: Obj, mut marks: Vec<core.Mark>, view: core.Area, out: u64, out_row: u64) needs { Mac } {
+    let list = std.hot.box_new<Vec<core.Mark>>(move std.mem.take(mut marks))
+    let _ = Mac.lock(base, 1, 0)
+    Mac.paint(Mac.base(base), surface_count(base), Mac.surface_width(base), Mac.surface_height(base), surface_row(base), list, Spot { x: view.x, y: view.y, w: view.w, h: view.h }, out, out_row * (view.h - 1).to_u64() + view.w.to_u64(), out_row)
+    let _ = Mac.unlock(base, 1, 0)
+    marks = std.hot.box_into_inner<Vec<core.Mark>>(list)
+}
+
+/// `s` on its ground, in a new sheet. The old one goes.
+priv fn grounded(s: Sheet, b: core.Backdrop) -> Option<Sheet> needs { Mac } {
+    defer drop_sheet(s)
+    let to = core.ground_shape(core.Shape { w: s.w, h: s.h, row: s.w }, b)
+    let .Some(room) = new_sheet(core.soft_room(to.w, to.h), 1) else { return .None }
+    defer drop_sheet(room)
+    let .Some(out) = new_sheet(to.w, to.h) else { return .None }
+    Mac.ground(s.at, s.w * s.h, s.w, s.h, Ground { pad: b.pad, radius: b.radius.to_f64(), from: b.from, to: b.to }, room.at, room.w, out.at, out.w * out.h)
+    .Some(out)
+}
+
+/// Only the ground and the shadow, for behind the picture on screen.
+pub fn ground_alone(crop: core.Area, b: core.Backdrop) -> Option<Sheet> needs { Mac } {
+    let .Some(blank) = new_sheet(crop.w.to_u64(), crop.h.to_u64()) else { return .None }
+    grounded(blank, b)
+}
+
+/// The finished picture as `core` describes it, with straight alpha where it has any.
+pub fn finish(base: Obj, mut e: core.Edit) -> Option<Sheet> needs { Mac } {
+    let crop = e.now.crop.within(e.shape.area())
+    let .Some(s) = new_sheet(crop.w.to_u64(), crop.h.to_u64()) else { return .None }
+    paint(base, mut e.now.marks, crop, s.at, s.w)
+    if e.now.backdrop is .Some(b) { s = match grounded(s, b) { .Some(g) => g, .None => { return .None } } }
+    if e.now.half {
+        let to = core.halved_shape(core.Shape { w: s.w, h: s.h, row: s.w })
+        let old = s
+        defer drop_sheet(old)
+        s = match new_sheet(to.w, to.h) { .Some(n) => n, .None => { return .None } }
+        Mac.half(old.at, old.w * old.h, old.w, old.h, s.at, s.w * s.h)
+    }
+    if e.needs_alpha() { return framed_sheet(s.at, s.w * s.h, s.w, s.h, s.w, 0, .Some(s)) }
+    .Some(s)
+}
+
+/// A window with its shadow, or with a `reach` of zero only its alpha made straight. `old` goes, if given.
+pub fn framed_sheet(px: u64, count: u64, w: u64, h: u64, row: u64, reach: u64, old: Option<Sheet>) -> Option<Sheet> needs { Mac } {
+    let to = core.framed_shape(core.Shape { w, h, row }, reach)
+    let out = new_sheet(to.w, to.h)
+    let room = new_sheet(core.soft_room(to.w, to.h), 1)
+    if out is .Some(o) { if room is .Some(r) { Mac.window_frame(px, count, w, h, row, reach, r.at, r.w, o.at, o.w * o.h) } }
+    if room is .Some(r) { drop_sheet(r) }
+    if old is .Some(s) { drop_sheet(s) }
+    out
+}
+
+pub fn png_of_sheet(s: Sheet, alpha: bool, scale: u64) -> u64 needs { Mac } {
+    Mac.png_at(s.at, s.w * s.h, s.w, s.h, s.w, Spot { x: 0, y: 0, w: s.w.to_i64(), h: s.h.to_i64() }, alpha, scale)
+}

@@ -18,6 +18,7 @@ pub fn open_settings(prefs: Prefs, hand: Obj, quiet: bool) -> Settings needs { M
     let h = core.settings_height()
     let window = Mac.init_window(Mac.alloc(Mac.window_class()), Rect { x: 0.0, y: 0.0, w: core.SETTINGS_W.to_f64(), h: h.to_f64() }, 1 | 2, 2, false)
     Mac.set_released(window, false)
+    Mac.set_restorable(window, false)
     Mac.set_title(window, ns("clottr"))
     Mac.set_appearance(window, Mac.appearance(Mac.appearance_class(), ns("NSAppearanceNameDarkAqua")))
     let view = Mac.content_view(window)
@@ -77,7 +78,11 @@ pub fn read_name(s: Settings, mut prefs: Prefs) needs { Mac, std.Unsafe } {
     prefs.name = name
 }
 
-pub fn close_settings(move s: Settings) needs { Mac } { Mac.close(s.window); Mac.release(s.window) }
+pub fn close_settings(move s: Settings) needs { Mac } {
+    Mac.set_content_view(s.window, Mac.autorelease(Mac.new(Mac.view_class())))
+    Mac.close(s.window)
+    Mac.release(s.window)
+}
 
 /// A control was used. Shortcuts are left to the app.
 pub fn change_setting(s: Settings, i: u64, mut prefs: Prefs) needs { Mac, std.Unsafe } {

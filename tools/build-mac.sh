@@ -29,6 +29,6 @@ cp logo/clottr.icns "$out/"
   echo "about $size bytes in the app, at most 600000"
   [ "$size" -le 600000 ] || { echo "FAIL  too large"; exit 1; }
 }
-cp tools/link.sh tools/run.sh tools/messages.m tools/Info.plist "$out/"
+cp tools/link.sh tools/run.sh tools/messages.m tools/check-png.py tools/Info.plist "$out/"
 cp "$w/ir/MANIFEST.txt" "$out/parts/"
 du -sh "$out"

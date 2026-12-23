@@ -1,6 +1,6 @@
 #!/bin/bash
 # Runs clottr.app the way Finder would, in the background, and prints what it says:
-#   ./run.sh --test         everything with nothing shown but a menu bar icon, about 20 seconds
+#   ./run.sh --test         everything with nothing shown but a menu bar icon, about 25 seconds
 #   ./run.sh --show         the windows for about two seconds, photographed to /tmp/clottr-*.png
 #   ./run.sh --permission   may it record the screen?
 #   ./run.sh --ask          asks macOS for that, once
@@ -24,6 +24,7 @@ idle() {
 
 if [ "${1:-}" = --test ]; then
   touch "$logs/test" "$logs/idle"
+  rm -rf /tmp/clottr-check; mkdir /tmp/clottr-check
   start idle &
   idle > "$logs/idle-says" & measured=$!
   start test & tested=$!
@@ -33,11 +34,13 @@ if [ "${1:-}" = --test ]; then
   fi
   wait $tested; wait $measured; idle_ok=$?
   cat "$logs/test"
+  # The same pictures again, read with zlib as most other apps do.
+  python3 check-png.py /tmp/clottr-check; zlib_ok=$?; rm -rf /tmp/clottr-check
   echo "What the memory left at the end is, by kind:"; head -40 "$logs/kinds" 2>/dev/null
   echo "The 25 largest kinds on the heap:"; cat "$logs/heap" 2>/dev/null
   echo "Waiting, seen from outside:"; cat "$logs/idle-says"
   wait
-  [ $idle_ok = 0 ] && grep -q "^RESULT: all good" "$logs/test" && echo "ALL GOOD" || { echo "FAILED"; exit 1; }
+  [ $idle_ok = 0 ] && [ $zlib_ok = 0 ] && grep -q "^RESULT: all good" "$logs/test" && echo "ALL GOOD" || { echo "FAILED"; exit 1; }
 else
   start "${1#--}"
   cat "$logs/${1#--}"

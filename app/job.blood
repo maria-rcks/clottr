@@ -5,8 +5,8 @@ namespace clottr
 @repr(C) @derive(Copy)
 pub struct Job {
     sample: Obj, surface: Obj, area: Spot,
-    /// Size of plain pixels in `sample`, or zero when it is a picture of the screen.
-    w: u64, h: u64, edited: u64,
+    /// The sheet of an edited picture. Zero for a picture of the screen, which lies in `sample`.
+    sheet: u64, sheet_size: u64, w: u64, h: u64,
     window: u64, reach: u64, scale: u64,
     mail: u64, board: Obj, claim: i64, done: Obj,
     data: u64, small: u64, small_size: u64,
@@ -31,7 +31,7 @@ pub fn start_job(p: Picture, area: Spot, window: bool, reach: u64, scale: u64, c
     let job = Mac.calloc(1, std.mem.size_of<Job>())
     let claim: i64 = if copy { claim_board(job, board, hand) } else { -1 }
     at(job).write(Job {
-        sample: p.sample, surface: p.surface, area, w: 0, h: 0, edited: 0, window: if window { 1 } else { 0 }, reach, scale,
+        sample: p.sample, surface: p.surface, area, sheet: 0, sheet_size: 0, w: 0, h: 0, window: if window { 1 } else { 0 }, reach, scale,
         mail, board, claim, done: Mac.semaphore(0), data: 0, small: 0, small_size,
         released, claimed: std.perf.now_ns(), packed: 0, ready: 0,
     })
@@ -39,26 +39,17 @@ pub fn start_job(p: Picture, area: Spot, window: bool, reach: u64, scale: u64, c
     job
 }
 
-/// Copies an edited picture the same way.
-pub fn start_edited(f: core.Framed, alpha: bool, scale: u64, mail: u64, board: Obj, hand: Obj, released: u64) -> u64 needs { Mac, std.Unsafe } {
+/// Copies an edited picture the same way, and takes the sheet over.
+pub fn start_edited(f: Sheet, alpha: bool, scale: u64, mail: u64, board: Obj, hand: Obj, released: u64) -> u64 needs { Mac, std.Unsafe } {
     let job = Mac.calloc(1, std.mem.size_of<Job>())
     let claim = claim_board(job, board, hand)
-    let data = Mac.pixel_data(0, f.px, f.px.len() * 4)
     at(job).write(Job {
-        sample: data, surface: data, area: Spot { x: 0, y: 0, w: f.shape.w.to_i64(), h: f.shape.h.to_i64() }, w: f.shape.w, h: f.shape.h, edited: 1,
+        sample: Obj { raw: 0 }, surface: Obj { raw: 0 }, area: Spot { x: 0, y: 0, w: f.w.to_i64(), h: f.h.to_i64() }, sheet: f.at, sheet_size: f.size, w: f.w, h: f.h,
         window: if alpha { 1 } else { 0 }, reach: 0, scale, mail, board, claim, done: Mac.semaphore(0), data: 0, small: 0, small_size: 0,
         released, claimed: std.perf.now_ns(), packed: 0, ready: 0,
     })
     Mac.run_on(Mac.work_queue(33, 0), job, Mac.on_encode())
     job
-}
-
-/// The PNG of finished pixels, at once. The caller owns it.
-pub fn png_now(f: core.Framed, alpha: bool, scale: u64) -> Obj needs { Mac } {
-    let all = Spot { x: 0, y: 0, w: f.shape.w.to_i64(), h: f.shape.h.to_i64() }
-    if !alpha { return Obj { raw: Mac.png_of(f.px, f.px.len(), f.shape.w, f.shape.h, f.shape.row, all, false, scale) } }
-    let g = core.framed(f.px, f.shape, 0)
-    Obj { raw: Mac.png_of(g.px, g.px.len(), g.shape.w, g.shape.h, g.shape.row, all, true, scale) }
 }
 
 /// The PNG, waiting for it if needed. Zero if it could not be made.
@@ -141,24 +132,16 @@ pub fn png_at(px: u64, count: u64, w: u64, h: u64, row: u64, area: Spot, alpha: 
     }
 }
 
-/// The PNG of a window with its shadow. The caller holds the pixels still and owns the result.
-@c_fn("clottr_window")
-pub fn window_png(px: [u32], w: u64, h: u64, row: u64, reach: u64, scale: u64) -> u64 {
-    provide { Mac } {
-        let f = core.framed(px, core.Shape { w, h, row }, reach)
-        Mac.png_of(f.px, f.px.len(), f.shape.w, f.shape.h, f.shape.row, Spot { x: 0, y: 0, w: f.shape.w.to_i64(), h: f.shape.h.to_i64() }, true, scale)
-    }
-}
-
 /// The PNG of a part of a picture in shared memory, or of a whole window.
 pub fn pack(p: Obj, area: Spot, window: bool, reach: u64, scale: u64) -> u64 needs { Mac } {
     let w = Mac.surface_width(p)
     let h = Mac.surface_height(p)
-    let row = Mac.row_bytes(p) / 4
-    let count = row * (h - 1) + w
     let _ = Mac.lock(p, 1, 0)
     defer { let _ = Mac.unlock(p, 1, 0) }
-    if window { Mac.window_png(Mac.base(p), count, w, h, row, reach, scale) } else { Mac.png_at(Mac.base(p), count, w, h, row, area, false, scale) }
+    if !window { return Mac.png_at(Mac.base(p), surface_count(p), w, h, surface_row(p), area, false, scale) }
+    let .Some(s) = framed_sheet(Mac.base(p), surface_count(p), w, h, surface_row(p), reach, .None) else { return 0 }
+    defer drop_sheet(s)
+    png_of_sheet(s, true, scale)
 }
 
 /// Moves the sides of `area` to edges nearby.
@@ -184,11 +167,15 @@ pub fn encode_job(job: u64) {
         let pool = Mac.pool_push()
         defer Mac.pool_pop(pool)
         let j = at(job).read()
-        j.data = if j.edited == 0 { pack(j.surface, j.area, j.window == 1, j.reach, j.scale) } else if j.window == 1 {
-            Mac.window_png(Mac.bytes(j.sample), j.w * j.h, j.w, j.h, j.w, 0, j.scale)
-        } else { Mac.png_at(Mac.bytes(j.sample), j.w * j.h, j.w, j.h, j.w, j.area, false, j.scale) }
-        // The whole screen leaves memory here, only the PNG stays.
-        Mac.release(j.sample)
+        if j.sheet == 0 {
+            j.data = pack(j.surface, j.area, j.window == 1, j.reach, j.scale)
+            // The whole screen leaves memory here, only the PNG stays.
+            Mac.release(j.sample)
+        } else {
+            let f = Sheet { at: j.sheet, size: j.sheet_size, w: j.w, h: j.h }
+            j.data = png_of_sheet(f, j.window == 1, j.scale)
+            drop_sheet(f)
+        }
         j.packed = std.perf.now_ns()
         at(job).write(j)
         let _ = Mac.signal(j.done)

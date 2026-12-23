@@ -333,7 +333,7 @@ priv fn job_done(mut a: App, job: u64) needs { Mac, std.Unsafe } {
     a.finished = .Some(j)
     if j.data == 0 { return }
     let png = Obj { raw: j.data }
-    if j.edited == 1 { Mac.release(png); return }
+    if j.sheet != 0 { Mac.release(png); return }
     let saved: str = ""
     if a.prefs.save && !a.quiet { if save_picture(png, a.prefs, a.prefs.folder) is .Some(path) { saved = path } }
     if a.prefs.editor && !a.quiet {
@@ -355,7 +355,7 @@ priv fn job_done(mut a: App, job: u64) needs { Mac, std.Unsafe } {
 }
 
 /// Opens the editor on the screen with the pointer.
-pub fn edit(mut a: App, png: Obj) needs { Mac } {
+pub fn edit(mut a: App, png: Obj) needs { Mac, std.Unsafe } {
     if a.screens.len() == 0 { return }
     let (at, _x, _y) = pointer(a)
     if open_editor(png, a.screens[at].free, a.screens[at].scale, a.hand, a.quiet) is .Some(e) {
@@ -369,7 +369,7 @@ priv fn copy_edited(mut a: App, i: u64) needs { Mac, std.Unsafe } {
     if !a.editors[i].stale { return }
     a.editors[i].stale = false
     let from = std.perf.now_ns()
-    let f = a.editors[i].edit.finished()
+    let .Some(f) = picture_now(mut a.editors[i]) else { return }
     let _ = start_edited(f, a.editors[i].edit.needs_alpha(), png_scale(a.editors[i]), a.mail, a.board, a.hand, from)
     a.jobs += 1
 }
@@ -377,21 +377,25 @@ priv fn copy_edited(mut a: App, i: u64) needs { Mac, std.Unsafe } {
 priv fn png_scale(e: Editor) -> u64 { let s = e.scale.to_u64(); if e.edit.now.half && s > 1 { s / 2 } else { s } }
 
 /// Closing asks nothing. Half-typed text counts, and the clipboard gets what it still lacks.
-pub fn drop_editor(mut a: App, i: u64) needs { Mac, std.Unsafe } {
+pub fn drop_editor(mut a: App, i: u64) -> (i64, i64) needs { Mac, std.Unsafe } {
     let _ = end_text(mut a.editors[i])
     copy_edited(mut a, i)
-    let e = a.editors.swap_remove(i) catch { std.NotFound {} => { return } }
-    close_editor(move e)
+    let e = a.editors.swap_remove(i) catch { std.NotFound {} => { return (0, 0) } }
+    let held = close_editor(move e)
     tidy_soon(mut a)
+    held
 }
 
 pub fn after_edit(mut a: App, i: u64, what: Outcome) needs { Mac, std.Unsafe } {
     match what {
         .Nothing => {}
         .Changed => copy_edited(mut a, i)
-        .Close => drop_editor(mut a, i)
+        .Close => { let _ = drop_editor(mut a, i) }
         .Save | .SaveAs => {
-            let png = png_now(a.editors[i].edit.finished(), a.editors[i].edit.needs_alpha(), png_scale(a.editors[i]))
+            let .Some(f) = picture_now(mut a.editors[i]) else { return }
+            let png = Obj { raw: png_of_sheet(f, a.editors[i].edit.needs_alpha(), png_scale(a.editors[i])) }
+            drop_sheet(f)
+            if png.raw == 0 { return }
             if what is .Save { let _ = save_picture(png, a.prefs, a.prefs.folder) } else { save_as(png, a.prefs) }
             Mac.release(png)
         }
@@ -630,7 +634,7 @@ pub fn turn(mut a: App, until: u64) needs { Mac, std.Unsafe, objc.BlockRuntime }
     while i > 0 && !a.quiet {
         i -= 1
         let w = a.editors[i].window
-        if !Mac.is_visible(w) && !Mac.is_small(w) { drop_editor(mut a, i) } else { editor_resized(mut a.editors[i]) }
+        if !Mac.is_visible(w) && !Mac.is_small(w) { let _ = drop_editor(mut a, i) } else { editor_resized(mut a.editors[i]) }
     }
     if a.settings.len() > 0 && !a.quiet && !Mac.is_visible(a.settings[0].window) { drop_settings(mut a) }
 }

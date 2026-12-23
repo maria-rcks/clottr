@@ -113,6 +113,18 @@ priv fn check_clipboard(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsaf
         let .Some(j) = await_job(mut a) else { return say(false, "no PNG after 3 s") }
         good = good && pasted(a, area.w.to_u64(), area.h.to_u64())
         if i % 3 == 2 { continue }
+        if i == 0 || i == 15 {
+            // Read by macOS and compared with the same made-up screen.
+            if made_up(whole.w.to_u64(), whole.h.to_u64()) is .Some(q) {
+                if new_sheet(area.w.to_u64(), area.h.to_u64()) is .Some(want) {
+                    let none: Vec<core.Mark> = []
+                    paint(q.surface, mut none, area, want.at, want.w)
+                    if Mac.data_for(a.board, ns("public.png")) is .Some(d) { if first_wrong(d, want) is .Some(w) { good = say(false, "${area.w}x${area.h}: $w") == 0 } }
+                    drop_sheet(want)
+                }
+                drop_picture(q)
+            }
+        }
         claims.push(j.claimed - j.released)
         if i % 30 < 15 { readies.push(j.ready - j.released) } else { small.push(j.ready - j.released) }
     }
@@ -171,11 +183,70 @@ priv fn check_windows(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe,
     failed
 }
 
-/// Draws with the mouse as someone would, and pastes what comes out.
+/// The first pixel in which a pasted PNG, read by macOS, differs from what was painted.
+priv fn first_wrong(png: Obj, want: Sheet) -> Option<str> needs { Mac, std.Unsafe } {
+    let .Some(got) = surface_of(png) else { return .Some("macOS can't read it") }
+    defer Mac.release(got)
+    if Mac.surface_width(got) != want.w || Mac.surface_height(got) != want.h { return .Some("it is ${Mac.surface_width(got)}x${Mac.surface_height(got)}, not ${want.w}x${want.h}") }
+    let _ = Mac.lock(got, 1, 0)
+    defer { let _ = Mac.unlock(got, 1, 0) }
+    let a = std.ffi.Ptr.from_raw<u32>(want.at)
+    let b = std.ffi.Ptr.from_raw<u32>(Mac.base(got))
+    let row = surface_row(got)
+    for y in 0..want.h { for x in 0..want.w {
+        let w = a.read_at(y * want.w + x)
+        let g = b.read_at(y * row + x)
+        if w != g { return .Some("pixel $x,$y should be ${hex(w)} and is ${hex(g)}") }
+    } }
+    .None
+}
+priv fn hex(c: u32) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0u32..8 { out.push_byte(b"0123456789abcdef"[((c >> (28 - 4 * i)) & 15).to_u64()]) }
+    std.text.from_utf8_lossy(out)
+}
+
+/// Compares the clipboard with the editor's picture of this moment.
+priv fn pasted_wrong(mut a: App) -> Option<str> needs { Mac, std.Unsafe } {
+    let .Some(png) = Mac.data_for(a.board, ns("public.png")) else { return .Some("nothing to paste") }
+    let .Some(want) = picture_now(mut a.editors[0]) else { return .Some("no memory for the picture") }
+    defer drop_sheet(want)
+    first_wrong(png, want)
+}
+
+/// Leaves a small part of the picture and its PNG for tools/check-png.py, which reads it with zlib.
+priv fn leave_for_zlib(mut a: App, n: u64) needs { Mac } {
+    let .Some(s) = new_sheet(480, 300) else { return }
+    defer drop_sheet(s)
+    let base = a.editors[0].base
+    paint(base, mut a.editors[0].edit.now.marks, core.Area { x: 300, y: 200, w: 480, h: 300 }, s.at, s.w)
+    let png = Obj { raw: png_of_sheet(s, false, 2) }
+    let _ = Mac.write_file(png, ns("/tmp/clottr-check/p$n.png"), false)
+    let _ = Mac.write_file(Mac.data_with(Mac.data_class(), s.at, 480 * 300 * 4), ns("/tmp/clottr-check/p$n.raw"), false)
+    Mac.release(png)
+}
+
+priv fn drag_mouse(mut a: App, x: f64, y: f64, w: f64, h: f64, mut frames: Vec<u64>) -> bool needs { Mac, std.Unsafe } {
+    let first = mouse_down(mut a.editors[0], x, y)
+    after_edit(mut a, 0, first)
+    for i in 1u64..=11 {
+        let at = std.perf.now_ns()
+        mouse_moved(mut a.editors[0], x + w * i.to_f64() / 11.0, y + h * i.to_f64() / 11.0, 0)
+        frames.push(std.perf.now_ns() - at)
+    }
+    let what = mouse_up(mut a.editors[0])
+    let changed = what is .Changed
+    after_edit(mut a, 0, what)
+    changed
+}
+
+/// Draws with the mouse as someone would, and compares every pixel of what comes out.
 priv fn check_editor(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, objc.BlockRuntime } {
     let whole = whole_of(a)
     a.prefs.copy = true
     a.prefs.preview = false
+    rest(mut a, 100_000_000)
+    let before = memory_now()
     let .Some(p) = made_up(whole.w.to_u64(), whole.h.to_u64()) else { return say(false, "picture in shared memory") }
     let png = Obj { raw: pack(p.surface, Spot { x: 0, y: 0, w: whole.w, h: whole.h }, false, 0, 2) }
     drop_picture(p)
@@ -186,26 +257,33 @@ priv fn check_editor(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, 
     Mac.release(png)
     if a.editors.len() != 1 { return say(false, "editor for a whole screen") }
     let failed = say(!Mac.is_visible(a.editors[0].window), "editor for a whole screen laid out in ${ms(opened)}, hidden")
+    let just_open = memory_now()
     let frames: Vec<u64> = []
     let readies: Vec<u64> = []
-    let good = true
-    for t in [core.Kind.Arrow, .Box, .Circle, .Pen, .Marker, .Step, .Blur, .Pixelate, .Erase, .Spotlight] {
-        a.editors[0].tool = .Draw(t)
-        let first = mouse_down(mut a.editors[0], 200.0, 150.0)
-        after_edit(mut a, 0, first)
-        for i in 1u64..12 {
-            let at = std.perf.now_ns()
-            mouse_moved(mut a.editors[0], 200.0 + i.to_f64() * 30.0, 150.0 + i.to_f64() * 18.0, 0)
-            frames.push(std.perf.now_ns() - at)
-        }
+    let n: u64 = 0
+    for (kind, name) in [(core.Kind.Arrow, "arrow"), (.Line, "line"), (.Box, "box"), (.Circle, "circle"), (.Pen, "pen"), (.Marker, "marker"), (.Step, "step"), (.Blur, "blur"), (.Pixelate, "pixelate"), (.Erase, "erase"), (.Spotlight, "spotlight")] {
+        let pool = Mac.pool_push()
+        defer Mac.pool_pop(pool)
+        a.editors[0].tool = .Draw(kind)
+        // Each one starts elsewhere: the start of the last mark is a handle that would be pulled instead.
+        let changed = drag_mouse(mut a, 120.0 + (n % 4).to_f64() * 90.0, 110.0 + (n / 4).to_f64() * 90.0, 330.0, 200.0, mut frames)
+        n += 1
         let done = std.perf.now_ns()
-        let what = mouse_up(mut a.editors[0])
-        good = good && what is .Changed
-        after_edit(mut a, 0, what)
-        if await_job(mut a) is .Some(_) { readies.push(std.perf.now_ns() - done) } else { good = false }
-        good = good && pasted(a, whole.w.to_u64(), whole.h.to_u64())
+        let arrived = await_job(mut a) is .Some(_)
+        readies.push(std.perf.now_ns() - done)
+        let wrong: Option<str> = if !changed { .Some("the mouse changed nothing") } else if a.editors[0].edit.now.marks.len() != n { .Some("there are ${a.editors[0].edit.now.marks.len()} marks, not $n") } else if !arrived { .Some("no PNG after 3 s") } else { pasted_wrong(mut a) }
+        if wrong is .Some(w) { failed += say(false, "$name: $w") }
+        leave_for_zlib(mut a, n)
     }
-    failed += say(good && a.editors[0].edit.now.marks.len() == 10, "ten marks drawn, each pasted back right after")
+    failed += say(a.editors[0].edit.now.marks.len() == n, "$n kinds of marks drawn, and pasted back pixel by pixel through macOS's own decoder")
+    // Three changes without a pause. Whatever is pasted, at once or later, has to be the last one.
+    a.editors[0].tool = .Draw(.Line)
+    for i in 0u64..3 { let _ = drag_mouse(mut a, 150.0 + i.to_f64() * 40.0, 420.0, 200.0, 30.0, mut frames) }
+    let at_once_wrong = pasted_wrong(mut a)
+    failed += say(at_once_wrong is .None, "three quick changes, pasted at once: ${at_once_wrong ?? "the last one"}")
+    while a.jobs > 0 { let _ = await_job(mut a) }
+    let later_wrong = pasted_wrong(mut a)
+    failed += say(later_wrong is .None, "and a moment later: ${later_wrong ?? "the last one"}")
     tell("one step of dragging: ${spread(mut frames)}")
     tell("mouse up until the changed picture is ready to paste: ${spread(mut readies)}")
     let word = letters("clottr", 40.0)
@@ -213,26 +291,26 @@ priv fn check_editor(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, 
     for c in word.cover { if c > 128 { ink += 1 } }
     failed += say(ink > 200 && ink < word.cover.len() / 2, "letters drawn, $ink of ${word.cover.len()} pixels")
     a.editors[0].tool = .Crop
-    let start_crop = mouse_down(mut a.editors[0], 300.0, 200.0)
-    after_edit(mut a, 0, start_crop)
-    mouse_moved(mut a.editors[0], 500.0, 300.0, 0)
-    let cropped = mouse_up(mut a.editors[0])
-    after_edit(mut a, 0, cropped)
+    let _ = drag_mouse(mut a, 300.0, 200.0, 200.0, 100.0, mut frames)
     let _ = await_job(mut a)
-    let c = a.editors[0].edit.now.crop
-    failed += say(c.w < whole.w && pasted(a, c.w.to_u64(), c.h.to_u64()), "cropped to ${c.w}x${c.h} and pasted back")
+    let crop_wrong = pasted_wrong(mut a)
+    failed += say(crop_wrong is .None && a.editors[0].edit.now.crop.w < whole.w, "cropped: ${crop_wrong ?? "right"}")
     let ground = next_ground(mut a.editors[0])
     after_edit(mut a, 0, ground)
     let _ = await_job(mut a)
-    failed += say(pasted(a, (c.w + 128).to_u64(), (c.h + 128).to_u64()), "with a backdrop")
+    let ground_wrong = pasted_wrong(mut a)
+    failed += say(ground_wrong is .None, "with a backdrop: ${ground_wrong ?? "right"}")
     let steps: u64 = 0
     while a.editors[0].edit.undo() { steps += 1 }
-    failed += say(steps == 12, "$steps steps undone")
-    let open = memory_now()
-    drop_editor(mut a, 0)
+    failed += say(steps == n + 5, "$steps steps undone")
     rest(mut a, 800_000_000)
-    tell("${mb(open)} MB with a whole screen in the editor, ${mb(memory_now())} MB after closing it")
-    failed + say(a.editors.len() == 0, "closed without a question")
+    let open = memory_now()
+    let (window, base) = drop_editor(mut a, 0)
+    rest(mut a, 1_200_000_000)
+    let closed = memory_now()
+    tell("${mb(before)} MB before, ${mb(just_open)} MB just opened, ${mb(open)} MB after all marks, ${mb(closed)} MB closed")
+    tell("held on closing: the window $window times, the original $base times. Once is us")
+    failed + say(a.editors.len() == 0 && closed <= before + 8_000_000, "closed without a question, and at most 8 MB more than before")
 }
 
 priv fn check_screen(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, objc.BlockRuntime } {
@@ -404,7 +482,7 @@ priv fn show() -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, objc.BlockRuntime 
             while std.perf.now_ns() < end { settle_notes(mut a, end) }
             failed += photograph(a, "/tmp/clottr-editor.png")
             a.editors[0].stale = false
-            drop_editor(mut a, 0)
+            let _ = drop_editor(mut a, 0)
         }
     }
     drop_keys(mut a)

@@ -44,22 +44,25 @@ pub fn letters(text: str, size: f64) -> core.Letters needs { Mac, std.Unsafe } {
     core.Letters { w, h, cover: move cover }
 }
 
-/// The pixels of a PNG, premultiplied, as `core` paints on them.
-pub fn pixels_of(png: Obj) -> Option<(Vec<u32>, core.Shape)> needs { Mac } {
+/// The pixels of a PNG or JPEG in shared memory, premultiplied, as `core` paints on them. The caller owns it.
+pub fn surface_of(png: Obj) -> Option<Obj> needs { Mac, std.Unsafe } {
     let .Some(source) = Mac.picture_source(png, 0) else { return .None }
     defer Mac.release(source)
     let .Some(image) = Mac.whole_picture(source, 0, 0) else { return .None }
     defer Mac.release(image)
     let w = Mac.image_width(image)
     let h = Mac.image_height(image)
-    let px: Vec<u32> = Vec.filled(w * h, 0)
+    let .Some(s) = new_surface(w, h) else { return .None }
+    let _ = Mac.lock(s, 0, 0)
     let space = Mac.color_space(ns("kCGColorSpaceSRGB"))
-    let on = Mac.bitmap_of_pixels(mut px, w, h, 8, w * 4, space, 8194)
+    let on = Mac.bitmap_at(Mac.base(s), w, h, 8, Mac.row_bytes(s), space, 8194)
     Mac.release(space)
-    let .Some(c) = on else { return .None }
-    Mac.draw_image(c, Rect { x: 0.0, y: 0.0, w: w.to_f64(), h: h.to_f64() }, image)
-    Mac.release(c)
-    .Some((move px, core.Shape { w, h, row: w }))
+    if on is .Some(c) {
+        Mac.draw_image(c, Rect { x: 0.0, y: 0.0, w: w.to_f64(), h: h.to_f64() }, image)
+        Mac.release(c)
+    }
+    let _ = Mac.unlock(s, 0, 0)
+    .Some(s)
 }
 
 /// Pixels as something a layer can show. The caller owns it.
