@@ -9,15 +9,7 @@ pub struct Preview {
     path: str, until: u64, hover: bool, pressed: bool, dragged: bool
 }
 
-/// A white sign on nothing.
-priv fn sign(name: str) -> Option<Obj> needs { Mac } {
-    let .Some(image) = Mac.symbol(Mac.image_class(), ns(name), ns("")) else { return .None }
-    let colors = Mac.autorelease(Mac.new(Mac.array_class()))
-    Mac.add(colors, Mac.white(Mac.color_class()))
-    .Some(Mac.styled(image, Mac.symbol_colors(Mac.symbol_style_class(), colors)))
-}
-
-priv fn as_rect(a: core.Area) -> Rect { Rect { x: a.x.to_f64(), y: a.y.to_f64(), w: a.w.to_f64(), h: a.h.to_f64() } }
+pub fn as_rect(a: core.Area) -> Rect { Rect { x: a.x.to_f64(), y: a.y.to_f64(), w: a.w.to_f64(), h: a.h.to_f64() } }
 
 /// Takes over `png` and `small`. `free` is the part of the screen without menu bar and Dock, `scale` its pixels per point.
 pub fn open_preview(cls: Obj, png: Obj, small: Obj, free: Rect, scale: f64, quiet: bool) -> Preview needs { Mac, std.Unsafe } {
@@ -38,17 +30,14 @@ pub fn open_preview(cls: Obj, png: Obj, small: Obj, free: Rect, scale: f64, quie
     Mac.set_layer_color(shade, color(0, 0.45))
     Mac.set_hidden(shade, true)
     let buttons = [new_layer(shade), new_layer(shade)]
-    let names = ["arrow.down.to.line", "xmark"]
+    let signs = [core.SIGN_SAVE, core.SIGN_CLOSE]
     for i in 0u64..2 {
         let b = core.preview_button(place, i.to_i64())
         Mac.set_frame(buttons[i], as_rect(b))
         Mac.set_layer_color(buttons[i], color(core.GROUND, 0.95))
         Mac.set_radius(buttons[i], b.w.to_f64() / 2.0)
-        let face = new_layer(buttons[i])
-        Mac.set_frame(face, Rect { x: 6.0, y: 6.0, w: b.w.to_f64() - 12.0, h: b.h.to_f64() - 12.0 })
-        Mac.set_gravity(face, ns("resizeAspect"))
-        Mac.set_contents_scale(face, scale)
-        if sign(names[i]) is .Some(s) { Mac.set_contents(face, s) }
+        // The sign's grid is a little larger than the button.
+        sign_layer(buttons[i], Rect { x: -2.0, y: -2.0, w: 30.0, h: 30.0 }, signs[i], scale)
     }
     if !quiet { Mac.show(panel) }
     Preview {
@@ -64,7 +53,7 @@ pub fn close_preview(move p: Preview) needs { Mac } {
     Mac.release(p.png)
 }
 
-pub enum Wish { Nothing, Save, Close }
+pub enum Wish { Nothing, Save, Close, Open }
 
 priv fn button_at(p: Preview, e: Obj) -> Option<i64> needs { Mac } {
     let spot = Mac.event_place(e)
@@ -107,7 +96,7 @@ pub fn preview_event(mut p: Preview, e: Obj, prefs: Prefs, hand: Obj) -> Wish ne
             let on = button_at(p, e)
             let click = p.pressed && !p.dragged
             p.pressed = false
-            if click && on is .Some(i) { return if i == 0 { .Save } else { .Close } }
+            if click { return match on { .Some(i) => if i == 0 { .Save } else { .Close }, .None => .Open } }
         }
         _ => {}
     }

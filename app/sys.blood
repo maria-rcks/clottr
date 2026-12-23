@@ -100,6 +100,7 @@ pub shareable extern service Mac {
     @objc("dataForType:") fn data_for(b: Obj, kind: Obj) -> Option<Obj> // -NSPasteboard
     @objc("releaseGlobally") fn end_board(b: Obj) // -NSPasteboard
     @objc("dataWithBytes:length:") fn data_with(cls: Obj, bytes: u64, size: u64) -> Obj // +NSMutableData
+    @objc("dataWithContentsOfFile:") fn data_file(cls: Obj, path: Obj) -> Option<Obj> // +NSMutableData
     @objc("bytes") fn bytes(data: Obj) -> u64 // -NSMutableData
     @objc("length") fn length(data: Obj) -> u64 // -NSMutableData
 
@@ -176,18 +177,20 @@ pub shareable extern service Mac {
     @c_symbol("clottr_encode") fn on_encode() -> std.ffi.CFn<fn(u64) -> ()>
     @c_symbol("clottr_encoded") fn on_encoded() -> std.ffi.CFn<fn(u64) -> ()>
     // Callbacks in job.blood that clottr calls itself, with an address where they take a slice.
-    fn strip(px: u64, count: u64, w: u64, h: u64, row: u64, a: Spot, alpha: bool, from: u64, to: u64, out: u64) = "clottr_strip_of"
+    fn strip(px: u64, count: u64, w: u64, h: u64, row: u64, a: Spot, alpha: bool, from: u64, to: u64, raw: u64, raw_n: u64, slots: u64, slots_n: u64, tokens: u64, tokens_n: u64, out: u64, out_n: u64, piece: u64) = "clottr_strip_of"
+    fn map(at: u64, size: u64, may: i32, how: i32, file: i32, from: i64) -> u64 = "mmap"
+    fn unmap(at: u64, size: u64) -> i32 = "munmap"
     fn png_at(px: u64, count: u64, w: u64, h: u64, row: u64, area: Spot, alpha: bool, scale: u64) -> u64 = "clottr_png"
     fn png_of(@ptr px: [u32], count: u64, w: u64, h: u64, row: u64, area: Spot, alpha: bool, scale: u64) -> u64 = "clottr_png"
     fn window_png(px: u64, count: u64, w: u64, h: u64, row: u64, reach: u64, scale: u64) -> u64 = "clottr_window"
     fn apply(n: u64, queue: u64, data: u64, call: std.ffi.CFn<fn(u64, u64) -> ()>) = "dispatch_apply_f"
     @c_symbol("clottr_strip") fn on_strip() -> std.ffi.CFn<fn(u64, u64) -> ()>
-    @objc("initWithBytes:length:") fn init_data(d: Obj, @ptr bytes: [u8], size: u64) -> Obj // -NSMutableData
+    @objc("initWithCapacity:") fn init_capacity(d: Obj, size: u64) -> Obj // -NSMutableData
+    @objc("appendBytes:length:") fn append_at(d: Obj, bytes: u64, size: u64) // -NSMutableData
     @objc("appendBytes:length:") fn append(d: Obj, @ptr bytes: [u8], size: u64) // -NSMutableData
-    @objc("appendData:") fn append_data(d: Obj, more: Obj) // -NSMutableData
     fn best_edges(at: u64, count: u64, w: u64, h: u64, row: u64, reach: i64, mut area: Spot) = "clottr_snap"
     // The compiler keeps a callback only when something takes its address.
-    @c_symbol("clottr_strip_of") fn keep_strip() -> std.ffi.CFn<fn([u32], u64, u64, u64, Spot, bool, u64, u64, u64) -> ()>
+    @c_symbol("clottr_strip_of") fn keep_strip() -> std.ffi.CFn<fn([u32], u64, u64, u64, Spot, bool, u64, u64, mut [u8], mut [u32], mut [u32], mut [u8], u64) -> ()>
     @c_symbol("clottr_png") fn keep_png() -> std.ffi.CFn<fn(u64, u64, u64, u64, u64, Spot, bool, u64) -> u64>
     @c_symbol("clottr_window") fn keep_window() -> std.ffi.CFn<fn([u32], u64, u64, u64, u64, u64) -> u64>
     @c_symbol("clottr_snap") fn keep_snap() -> std.ffi.CFn<fn([u32], u64, u64, u64, i64, mut Spot) -> ()>
@@ -263,10 +266,6 @@ pub shareable extern service Mac {
     @objc("setGeometryFlipped:") fn set_flipped(l: Obj, on: bool) // -CALayer
     @objc("setMasksToBounds:") fn set_clip(l: Obj, on: bool) // -CALayer
     @objc("setOpacity:") fn set_opacity(l: Obj, v: f32) // -CALayer
-    @objc_class("NSImageSymbolConfiguration") fn symbol_style_class() -> Obj
-    @objc("configurationWithPaletteColors:") fn symbol_colors(cls: Obj, colors: Obj) -> Obj // +NSImageSymbolConfiguration
-    @objc("imageWithSymbolConfiguration:") fn styled(i: Obj, style: Obj) -> Obj // -NSImage
-    @objc("whiteColor") fn white(cls: Obj) -> Obj // +NSColor
     @objc("dataWithBytes:length:") fn data_of(cls: Obj, @ptr bytes: [u8], size: u64) -> Obj // +NSMutableData
     @objc("setCornerRadius:") fn set_radius(l: Obj, r: f64) // -CALayer
     @objc("setHidden:") fn set_hidden(o: Obj, on: bool) // -CALayer
@@ -276,7 +275,7 @@ pub shareable extern service Mac {
     @objc("setContentsGravity:") fn set_gravity(l: Obj, how: Obj) // -CALayer
     @objc_class("CATextLayer") fn text_class() -> Obj
     @objc("setString:") fn set_text(l: Obj, s: Obj) // -CATextLayer
-    @objc("setFont:") fn set_font(l: Obj, f: Obj) // -CATextLayer
+    @objc("setFont:") fn set_font(l: Obj, f: Obj) // -CATextLayer -NSTextField
     @objc("setFontSize:") fn set_font_size(l: Obj, s: f64) // -CATextLayer
     @objc("setForegroundColor:") fn set_ink(l: Obj, c: Obj) // -CATextLayer
     @objc("setAlignmentMode:") fn set_align(l: Obj, how: Obj) // -CATextLayer
@@ -292,6 +291,48 @@ pub shareable extern service Mac {
     @objc("locationInWindow") fn event_place(e: Obj) -> Spot2 // -NSEvent
     @c_symbol("clottr_drag_kind") fn on_drag_kind() -> std.ffi.CFn<fn(Obj, Obj, Obj, i64) -> u64>
     fn temp_folder() -> Obj = "NSTemporaryDirectory"
+
+    // letters and pixels
+    @objc("boldSystemFontOfSize:") fn bold(cls: Obj, size: f64) -> Obj // +NSFont
+    @c_symbol("kCTFontAttributeName") fn key_font() -> std.ffi.Ptr<Obj>
+    @c_symbol("kCTForegroundColorFromContextAttributeName") fn key_context_color() -> std.ffi.Ptr<Obj>
+    fn rich_text(alloc: u64, text: Obj, how: Obj) -> Obj = "CFAttributedStringCreate"
+    fn text_line(rich: Obj) -> Obj = "CTLineCreateWithAttributedString"
+    fn line_size(line: Obj, mut up: f64, mut down: f64, mut between: f64) -> f64 = "CTLineGetTypographicBounds"
+    fn draw_line(line: Obj, on: Obj) = "CTLineDraw"
+    fn gray_space() -> Obj = "CGColorSpaceCreateDeviceGray"
+    fn color_space(name: Obj) -> Obj = "CGColorSpaceCreateWithName"
+    fn bitmap_of_bytes(@ptr mut to: [u8], w: u64, h: u64, bits: u64, row: u64, space: Obj, info: u32) -> Option<Obj> = "CGBitmapContextCreate"
+    fn bitmap_of_pixels(@ptr mut to: [u32], w: u64, h: u64, bits: u64, row: u64, space: Obj, info: u32) -> Option<Obj> = "CGBitmapContextCreate"
+    fn fill_gray(c: Obj, gray: f64, alpha: f64) = "CGContextSetGrayFillColor"
+    fn text_at(c: Obj, x: f64, y: f64) = "CGContextSetTextPosition"
+    fn draw_image(c: Obj, move at: Rect, image: Obj) = "CGContextDrawImage"
+    fn whole_picture(source: Obj, index: u64, options: u64) -> Option<Obj> = "CGImageSourceCreateImageAtIndex"
+    fn pixel_data(alloc: u64, @ptr px: [u32], size: u64) -> Obj = "CFDataCreate"
+    fn data_provider(data: Obj) -> Obj = "CGDataProviderCreateWithCFData"
+    fn new_image(w: u64, h: u64, bits: u64, all: u64, row: u64, space: Obj, info: u32, from: Obj, decode: u64, smooth: bool, intent: i32) -> Option<Obj> = "CGImageCreate"
+
+    // the editor
+    @objc("characters") fn typed(e: Obj) -> Obj // -NSEvent
+    @objc("scrollingDeltaX") fn scroll_x(e: Obj) -> f64 // -NSEvent
+    @objc("scrollingDeltaY") fn scroll_y(e: Obj) -> f64 // -NSEvent
+    @objc("magnification") fn pinch(e: Obj) -> f64 // -NSEvent
+    @objc("makeFirstResponder:") fn focus(w: Obj, on: Obj) -> bool // -NSWindow
+    @objc("setTextColor:") fn set_text_color(f: Obj, c: Obj) // -NSTextField
+    @objc("setDrawsBackground:") fn set_ground(f: Obj, on: bool) // -NSTextField
+    @objc("setBezeled:") fn set_bezel(f: Obj, on: bool) // -NSTextField
+    @objc("setFocusRingType:") fn set_ring(f: Obj, kind: u64) // -NSView
+    @objc("removeFromSuperview") fn drop_view(v: Obj) // -NSView
+    @objc("colorWithCGColor:") fn ns_color(cls: Obj, c: Obj) -> Obj // +NSColor
+    @objc("sendAction:to:from:") fn act_as(app: Obj, what: Obj, to: u64, from: u64) -> bool // -NSApplication
+    @objc("setContentMinSize:") fn set_least(w: Obj, move s: Spot2) // -NSWindow
+    @objc("setSublayers:") fn clear_layers(l: Obj, none: u64) // -CALayer
+    @objc("removeFromSuperlayer") fn drop_layer(l: Obj) // -CALayer
+    @objc("isMiniaturized") fn is_small(w: Obj) -> bool // -NSWindow
+    @objc("bounds") fn bounds(v: Obj) -> Rect // -NSView
+    @objc_class("NSSavePanel") fn save_class() -> Obj
+    @objc("savePanel") fn save_panel(cls: Obj) -> Obj // +NSSavePanel
+    @objc("setNameFieldStringValue:") fn set_file_name(p: Obj, name: Obj) // -NSSavePanel
 
     // menu bar, menu and controls
     @objc_class("NSStatusBar") fn bar_class() -> Obj
@@ -311,11 +352,9 @@ pub shareable extern service Mac {
     @objc("setTag:") fn set_tag(o: Obj, t: i64) // -NSControl -NSMenuItem
     @objc("tag") fn tag(o: Obj) -> i64 // -NSControl -NSMenuItem
     @objc_class("NSImage") fn image_class() -> Obj
-    @objc("initWithData:") fn init_image(i: Obj, d: Obj) -> Option<Obj> // -NSImage
     @objc("setTemplate:") fn set_template(i: Obj, on: bool) // -NSImage
     @objc("setSize:") fn set_image_size(i: Obj, move s: Spot2) // -NSImage
     @objc("setImage:") fn set_image(o: Obj, i: Obj) // -NSButton
-    @objc("imageWithSystemSymbolName:accessibilityDescription:") fn symbol(cls: Obj, name: Obj, spoken: Obj) -> Option<Obj> // +NSImage
     @objc_class("NSWindow") fn window_class() -> Obj
     @objc_class("NSButton") fn button_class() -> Obj
     @objc_class("NSTextField") fn field_class() -> Obj
@@ -384,12 +423,16 @@ pub shareable extern service Mac {
     @objc("autorelease") fn autorelease(o: Obj) -> Obj // -NSObject
 }
 
-/// Reads up to 400 bytes of an NSString, enough for names and errors.
-pub fn text_of(s: Obj) -> str needs { Mac, std.Unsafe } {
+/// Text of an NSString, short enough for names and errors.
+pub fn text_of(s: Obj) -> str needs { Mac, std.Unsafe } { some_text_of(s, 1000) }
+/// All that someone may have typed.
+pub fn long_text_of(s: Obj) -> str needs { Mac, std.Unsafe } { some_text_of(s, 100_000) }
+
+priv fn some_text_of(s: Obj, most: u64) -> str needs { Mac, std.Unsafe } {
     let p = Mac.utf8(s)
     if p.is_null() { return "" }
     let out = std.bytes.Bytes.new()
-    for i in 0u64..400 {
+    for i in 0..most {
         let c = p.read_at(i)
         if c == 0 { break }
         out.push_byte(c)

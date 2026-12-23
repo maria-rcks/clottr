@@ -30,6 +30,19 @@ priv fn converted(png: Obj, most: u64, kind: str) -> Option<Obj> needs { Mac, st
     if Mac.finish(to) { .Some(data) } else { .None }
 }
 
+/// Asks where to, and writes PNG or JPEG as the ending says.
+pub fn save_as(png: Obj, prefs: Prefs) needs { Mac, std.Unsafe } {
+    let (w, h) = png_size(png)
+    let panel = Mac.save_panel(Mac.save_class())
+    Mac.set_file_name(panel, ns("${core.file_name(prefs.name, moment(), w, h, "")}.${if prefs.format == 1 { "jpg" } else { "png" }}"))
+    if Mac.run_modal(panel) != 1 { return }
+    let .Some(u) = Mac.url_of(panel) else { return }
+    let path = Mac.path(u)
+    let name = text_of(Mac.lower(path))
+    let data = if name.ends_with(".jpg") || name.ends_with(".jpeg") { converted(png, std.num.max<u64>(w, h), "public.jpeg") ?? png } else { png }
+    let _ = Mac.write_file(data, path, true)
+}
+
 /// Writes the picture into `folder` under a name that is still free, and returns where.
 pub fn save_picture(png: Obj, prefs: Prefs, folder: str) -> Option<str> needs { Mac, std.Unsafe } {
     let (w, h) = png_size(png)

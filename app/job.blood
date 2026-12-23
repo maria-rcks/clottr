@@ -5,6 +5,8 @@ namespace clottr
 @repr(C) @derive(Copy)
 pub struct Job {
     sample: Obj, surface: Obj, area: Spot,
+    /// Size of plain pixels in `sample`, or zero when it is a picture of the screen.
+    w: u64, h: u64, edited: u64,
     window: u64, reach: u64, scale: u64,
     mail: u64, board: Obj, claim: i64, done: Obj,
     data: u64, small: u64, small_size: u64,
@@ -14,25 +16,49 @@ pub struct Job {
 priv fn at(job: u64) -> std.ffi.MutPtr<Job> needs { std.Unsafe } { std.ffi.MutPtr.from_raw<Job>(job) }
 pub fn job_at(job: u64) -> Job needs { std.Unsafe } { at(job).read() }
 
+/// Tells the clipboard that `hand` will deliver, and returns the number of this claim.
+priv fn claim_board(job: u64, board: Obj, hand: Obj) -> i64 needs { Mac } {
+    // The hand has to know the job before the clipboard can ask for it.
+    let _ = Mac.set_field(hand, c"job", job)
+    let kinds = Mac.autorelease(Mac.new(Mac.array_class()))
+    Mac.add(kinds, ns("public.png"))
+    Mac.add(kinds, ns("public.tiff"))
+    Mac.claim(board, kinds, hand)
+}
+
 /// Takes over the picture. `released` is when the mouse button came up.
 pub fn start_job(p: Picture, area: Spot, window: bool, reach: u64, scale: u64, copy: bool, small_size: u64, mail: u64, board: Obj, hand: Obj, released: u64) -> u64 needs { Mac, std.Unsafe } {
     let job = Mac.calloc(1, std.mem.size_of<Job>())
-    let claim: i64 = -1
-    if copy {
-        // The hand has to know the job before the clipboard can ask for it.
-        let _ = Mac.set_field(hand, c"job", job)
-        let kinds = Mac.autorelease(Mac.new(Mac.array_class()))
-        Mac.add(kinds, ns("public.png"))
-        Mac.add(kinds, ns("public.tiff"))
-        claim = Mac.claim(board, kinds, hand)
-    }
+    let claim: i64 = if copy { claim_board(job, board, hand) } else { -1 }
     at(job).write(Job {
-        sample: p.sample, surface: p.surface, area, window: if window { 1 } else { 0 }, reach, scale,
+        sample: p.sample, surface: p.surface, area, w: 0, h: 0, edited: 0, window: if window { 1 } else { 0 }, reach, scale,
         mail, board, claim, done: Mac.semaphore(0), data: 0, small: 0, small_size,
         released, claimed: std.perf.now_ns(), packed: 0, ready: 0,
     })
     Mac.run_on(Mac.work_queue(33, 0), job, Mac.on_encode())
     job
+}
+
+/// Copies an edited picture the same way.
+pub fn start_edited(f: core.Framed, alpha: bool, scale: u64, mail: u64, board: Obj, hand: Obj, released: u64) -> u64 needs { Mac, std.Unsafe } {
+    let job = Mac.calloc(1, std.mem.size_of<Job>())
+    let claim = claim_board(job, board, hand)
+    let data = Mac.pixel_data(0, f.px, f.px.len() * 4)
+    at(job).write(Job {
+        sample: data, surface: data, area: Spot { x: 0, y: 0, w: f.shape.w.to_i64(), h: f.shape.h.to_i64() }, w: f.shape.w, h: f.shape.h, edited: 1,
+        window: if alpha { 1 } else { 0 }, reach: 0, scale, mail, board, claim, done: Mac.semaphore(0), data: 0, small: 0, small_size: 0,
+        released, claimed: std.perf.now_ns(), packed: 0, ready: 0,
+    })
+    Mac.run_on(Mac.work_queue(33, 0), job, Mac.on_encode())
+    job
+}
+
+/// The PNG of finished pixels, at once. The caller owns it.
+pub fn png_now(f: core.Framed, alpha: bool, scale: u64) -> Obj needs { Mac } {
+    let all = Spot { x: 0, y: 0, w: f.shape.w.to_i64(), h: f.shape.h.to_i64() }
+    if !alpha { return Obj { raw: Mac.png_of(f.px, f.px.len(), f.shape.w, f.shape.h, f.shape.row, all, false, scale) } }
+    let g = core.framed(f.px, f.shape, 0)
+    Obj { raw: Mac.png_of(g.px, g.px.len(), g.shape.w, g.shape.h, g.shape.row, all, true, scale) }
 }
 
 /// The PNG, waiting for it if needed. Zero if it could not be made.
@@ -43,54 +69,74 @@ pub fn wait_for(job: u64) -> u64 needs { Mac, std.Unsafe } {
     at(job).read().data
 }
 
-/// One PNG in the making. `out` leads to a `Piece` for every strip.
+/// One PNG in the making. The mapping at `map` holds a `Piece` for every strip, then the room each works in.
 @repr(C) @derive(Copy)
-pub struct Work { px: u64, count: u64, w: u64, h: u64, row: u64, area: Spot, alpha: u64, lines: u64, out: u64 }
+pub struct Work { px: u64, count: u64, w: u64, h: u64, row: u64, area: Spot, alpha: u64, lines: u64, map: u64, rooms: u64, room: u64 }
 @repr(C) @derive(Copy)
-pub struct Piece { data: Obj, raw: u64, sum: u64 }
+pub struct Piece { at: u64, size: u64, sum: u64, raw: u64 }
+
+const PAGE: u64 = 16384
+priv fn paged(n: u64) -> u64 { (n + PAGE - 1) / PAGE * PAGE }
 
 /// Makes one strip. macOS calls this on as many threads as it has cores to spare.
 @c_fn("clottr_strip")
 pub fn make_strip(work: u64, i: u64) {
     provide { std.Unsafe, Mac } {
         let w = std.ffi.Ptr.from_raw<Work>(work).read()
-        Mac.strip(w.px, w.count, w.w, w.h, w.row, w.area, w.alpha == 1, i * w.lines, std.num.min<u64>(w.area.h.to_u64(), (i + 1) * w.lines), w.out + i * std.mem.size_of<Piece>())
+        let from = i * w.lines
+        let to = std.num.min<u64>(w.area.h.to_u64(), from + w.lines)
+        let r = core.png_room(w.area.w.to_u64(), w.lines, w.alpha == 1)
+        let slots = w.rooms + i * w.room
+        let tokens = slots + r.slots * 4
+        let raw = tokens + r.tokens * 4
+        let out = raw + paged(r.raw)
+        Mac.strip(w.px, w.count, w.w, w.h, w.row, w.area, w.alpha == 1, from, to, raw, r.raw, slots, r.slots, tokens, r.tokens, out, r.out, w.map + i * std.mem.size_of<Piece>())
     }
 }
 
 @c_fn("clottr_strip_of")
-pub fn strip_of(px: [u32], w: u64, h: u64, row: u64, a: Spot, alpha: bool, from: u64, to: u64, out: u64) {
-    provide { std.Unsafe, Mac } {
-        let one = core.png_strip(px, core.Shape { w, h, row }, core.Area { x: a.x, y: a.y, w: a.w, h: a.h }, from, to, alpha)
-        let data = Mac.init_data(Mac.alloc(Mac.data_class()), one.chunk, one.chunk.len())
-        std.ffi.MutPtr.from_raw<Piece>(out).write(Piece { data, raw: one.raw, sum: one.sum.to_u64() })
+pub fn strip_of(px: [u32], w: u64, h: u64, row: u64, a: Spot, alpha: bool, from: u64, to: u64, mut raw: [u8], mut slots: [u32], mut tokens: [u32], mut out: [u8], piece: u64) {
+    provide { std.Unsafe } {
+        let area = core.Area { x: a.x, y: a.y, w: a.w, h: a.h }
+        let (size, sum) = core.png_strip_into(px, core.Shape { w, h, row }, area, from, to, alpha, mut raw, mut slots, mut tokens, mut out)
+        let p = std.ffi.MutPtr.from_raw<Piece>(piece)
+        p.write(Piece { at: p.read().at, size, sum: sum.to_u64(), raw: core.png_room(a.w.to_u64(), to - from, alpha).raw })
     }
 }
 
 /// PNG data for the part `area`, which lies inside the picture. The caller owns the result.
+/// All work happens in one mapping that goes back to macOS at the end. Taken from malloc, buffers of
+/// this size would leave holes in it that stay with clottr.
 @c_fn("clottr_png")
 pub fn png_at(px: u64, count: u64, w: u64, h: u64, row: u64, area: Spot, alpha: bool, scale: u64) -> u64 {
     provide { std.Unsafe, Mac } {
         let lines = core.png_lines(area.h.to_u64())
         let n = (area.h.to_u64() + lines - 1) / lines
-        let out = Mac.calloc(n, std.mem.size_of<Piece>())
-        let work = Mac.calloc(1, std.mem.size_of<Work>())
-        std.ffi.MutPtr.from_raw<Work>(work).write(Work { px, count, w, h, row, area, alpha: if alpha { 1 } else { 0 }, lines, out })
+        let r = core.png_room(area.w.to_u64(), lines, alpha)
+        let room = r.slots * 4 + r.tokens * 4 + paged(r.raw) + paged(r.out)
+        let head_room = PAGE
+        let size = head_room + n * room
+        let map = Mac.map(0, size, 3, 0x1002, -1, 0)
+        if map == 0 || map == std.u64.MAX { return 0 }
+        let pieces = std.ffi.MutPtr.from_raw<Piece>(map)
+        for i in 0..n { pieces.write_at(i, Piece { at: map + head_room + i * room + r.slots * 4 + r.tokens * 4 + paged(r.raw), size: 0, sum: 0, raw: 0 }) }
+        let work = map + PAGE - 256
+        std.ffi.MutPtr.from_raw<Work>(work).write(Work { px, count, w, h, row, area, alpha: if alpha { 1 } else { 0 }, lines, map, rooms: map + head_room, room })
         Mac.apply(n, 0, work, Mac.on_strip())
-        let file = Mac.new(Mac.data_class())
         let head = core.png_head(area.w.to_u64(), area.h.to_u64(), alpha, scale)
-        Mac.append(file, head, head.len())
         let sum: u32 = 1
+        let total = head.len()
         for i in 0..n {
-            let piece = std.ffi.Ptr.from_raw<Piece>(out).read_at(i)
-            Mac.append_data(file, piece.data)
-            Mac.release(piece.data)
+            let piece = pieces.read_at(i)
+            total += piece.size
             sum = core.joined_sum(sum, piece.sum.to_u32(), piece.raw)
         }
         let tail = core.png_tail(sum)
+        let file = Mac.init_capacity(Mac.alloc(Mac.data_class()), total + tail.len())
+        Mac.append(file, head, head.len())
+        for i in 0..n { let piece = pieces.read_at(i); Mac.append_at(file, piece.at, piece.size) }
         Mac.append(file, tail, tail.len())
-        Mac.free(work)
-        Mac.free(out)
+        let _ = Mac.unmap(map, size)
         file.raw
     }
 }
@@ -138,7 +184,9 @@ pub fn encode_job(job: u64) {
         let pool = Mac.pool_push()
         defer Mac.pool_pop(pool)
         let j = at(job).read()
-        j.data = pack(j.surface, j.area, j.window == 1, j.reach, j.scale)
+        j.data = if j.edited == 0 { pack(j.surface, j.area, j.window == 1, j.reach, j.scale) } else if j.window == 1 {
+            Mac.window_png(Mac.bytes(j.sample), j.w * j.h, j.w, j.h, j.w, 0, j.scale)
+        } else { Mac.png_at(Mac.bytes(j.sample), j.w * j.h, j.w, j.h, j.w, j.area, false, j.scale) }
         // The whole screen leaves memory here, only the PNG stays.
         Mac.release(j.sample)
         j.packed = std.perf.now_ns()

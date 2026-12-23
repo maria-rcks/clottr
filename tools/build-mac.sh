@@ -14,7 +14,12 @@ blood build clottr.main --target macos-arm64 --emit ir -o "$w/ir" >/dev/null
 f="$(sed -n 's/^cflags: //p' "$w/ir/MANIFEST.txt") -mno-global-merge"
 # Blood spells one of LLVM's own functions as LLVM 19 does. An older clang doesn't know it and leaves a call.
 if [ "$(clang -dumpversion | cut -d. -f1)" -lt 19 ]; then sed -i 's/@llvm\.eh\.typeid\.for\.p0(/@llvm.eh.typeid.for(/g' "$w"/ir/*.ll; fi
-ls "$w"/ir/*.ll | xargs -P "$(nproc)" -I{} sh -c "clang -c $f \$1 -o $out/parts/\$(basename \$1 .ll).o" _ {}
+# Files with code that runs for every pixel are made fast, all others small.
+small=$(printf %s "$f" | sed 's/-O3/-Oz/')
+hot='^define .*blood\$core_core\.(pack|filter_line|draw|painted|blur|framed)[$_]'
+for l in "$w"/ir/*.ll; do
+  if grep -qE "$hot" "$l"; then echo "$f -c $l"; else echo "$small -c $l"; fi
+done | xargs -P "$(nproc)" -L 1 sh -c 'for l; do :; done; clang "$@" -o "$0/$(basename "$l" .ll).o"' "$out/parts"
 cp logo/clottr.icns "$out/"
 # A trial link, to see the size and check everything that is asked of macOS.
 {

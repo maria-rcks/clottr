@@ -9,9 +9,6 @@ const DO_LATER: u64 = 4
 const DO_SETTINGS: u64 = 5
 const DO_QUIT: u64 = 6
 
-/// The logo, whose shape is all a menu bar needs.
-const LOGO: str = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><path fill-rule='evenodd' d='M32,1c5.5,12 23,23 23,39c0,12.7 -10.3,23 -23,23c-12.7,0 -23,-10.3 -23,-23c0,-16 17.5,-27 23,-39zM19,28h9v4.4h-4.6v4.6h-4.4zM19,54h9v-4.4h-4.6v-4.6h-4.4zM45,28h-9v4.4h4.6v4.6h4.4zM45,54h-9v-4.4h4.6v-4.6h4.4z'/></svg>"
-
 pub struct Screen { id: u32, ready: Option<Ready>, overlay: Overlay, frame: Rect, free: Rect, scale: f64, shape: core.Shape, shot: Option<Picture> }
 
 /// What is being chosen on the frozen screen.
@@ -35,6 +32,7 @@ pub struct App {
     wanted: u64, asked: u64, last: Option<(u64, core.Area)>
     /// None or one of each.
     previews: Vec<Preview>, settings: Vec<Settings>
+    editors: Vec<Editor>
     timer: u64, tidy_at: u64, quiet: bool, jobs: u64, finished: Option<Job>
 }
 
@@ -54,14 +52,16 @@ pub fn start(quiet: bool, board: Obj) -> App needs { Mac, std.Unsafe, objc.Block
     let a = App {
         app, hand, mail, board, panel_class: make_panel_class(), item: Obj { raw: 0 },
         prefs: load_prefs(), hotkeys: [], screens: [], picking: false, pick: NO_PICK, found: [],
-        wanted: 0, asked: 0, last: .None, previews: [], settings: [], timer: 0, tidy_at: 0, quiet, jobs: 0, finished: .None,
+        wanted: 0, asked: 0, last: .None, previews: [], settings: [], editors: [], timer: 0, tidy_at: 0, quiet, jobs: 0, finished: .None,
     }
     Mac.observe(Mac.center(Mac.center_class()), hand, Mac.sel(c"screens:"), ns("NSApplicationDidChangeScreenParametersNotification"), 0)
     if !quiet {
         let item = Mac.retain(Mac.bar_item(Mac.bar(Mac.bar_class()), -2.0))
         let button = Mac.button(item)
-        if Mac.init_image(Mac.alloc(Mac.image_class()), Mac.data_of(Mac.data_class(), LOGO, LOGO.len())) is .Some(image) {
-            Mac.set_image_size(image, Spot2 { x: 18.0, y: 18.0 })
+        // Only its shape counts: macOS colors it to suit the menu bar.
+        if sign(core.LOGO, 64.0, 18.0, 2.0, 0) is .Some(drop) {
+            let image = Mac.init_cg_image(Mac.alloc(Mac.image_class()), drop, Spot2 { x: 18.0, y: 18.0 })
+            Mac.release(drop)
             Mac.set_template(image, true)
             Mac.set_image(button, image)
             Mac.release(image)
@@ -333,8 +333,15 @@ priv fn job_done(mut a: App, job: u64) needs { Mac, std.Unsafe } {
     a.finished = .Some(j)
     if j.data == 0 { return }
     let png = Obj { raw: j.data }
+    if j.edited == 1 { Mac.release(png); return }
     let saved: str = ""
     if a.prefs.save && !a.quiet { if save_picture(png, a.prefs, a.prefs.folder) is .Some(path) { saved = path } }
+    if a.prefs.editor && !a.quiet {
+        if j.small != 0 { Mac.release(Obj { raw: j.small }) }
+        edit(mut a, png)
+        Mac.release(png)
+        return
+    }
     if a.prefs.preview && j.small != 0 && a.screens.len() > 0 {
         drop_previews(mut a)
         let (at, _x, _y) = pointer(a)
@@ -345,6 +352,50 @@ priv fn job_done(mut a: App, job: u64) needs { Mac, std.Unsafe } {
     }
     if j.small != 0 { Mac.release(Obj { raw: j.small }) }
     Mac.release(png)
+}
+
+/// Opens the editor on the screen with the pointer.
+pub fn edit(mut a: App, png: Obj) needs { Mac } {
+    if a.screens.len() == 0 { return }
+    let (at, _x, _y) = pointer(a)
+    if open_editor(png, a.screens[at].free, a.screens[at].scale, a.hand, a.quiet) is .Some(e) {
+        a.editors.push(move e)
+        if !a.quiet { Mac.activate(a.app, true) }
+    }
+}
+
+/// Copies the edited picture. The clipboard is claimed at once, like after a capture.
+priv fn copy_edited(mut a: App, i: u64) needs { Mac, std.Unsafe } {
+    if !a.editors[i].stale { return }
+    a.editors[i].stale = false
+    let from = std.perf.now_ns()
+    let f = a.editors[i].edit.finished()
+    let _ = start_edited(f, a.editors[i].edit.needs_alpha(), png_scale(a.editors[i]), a.mail, a.board, a.hand, from)
+    a.jobs += 1
+}
+
+priv fn png_scale(e: Editor) -> u64 { let s = e.scale.to_u64(); if e.edit.now.half && s > 1 { s / 2 } else { s } }
+
+/// Closing asks nothing. Half-typed text counts, and the clipboard gets what it still lacks.
+pub fn drop_editor(mut a: App, i: u64) needs { Mac, std.Unsafe } {
+    let _ = end_text(mut a.editors[i])
+    copy_edited(mut a, i)
+    let e = a.editors.swap_remove(i) catch { std.NotFound {} => { return } }
+    close_editor(move e)
+    tidy_soon(mut a)
+}
+
+pub fn after_edit(mut a: App, i: u64, what: Outcome) needs { Mac, std.Unsafe } {
+    match what {
+        .Nothing => {}
+        .Changed => copy_edited(mut a, i)
+        .Close => drop_editor(mut a, i)
+        .Save | .SaveAs => {
+            let png = png_now(a.editors[i].edit.finished(), a.editors[i].edit.needs_alpha(), png_scale(a.editors[i]))
+            if what is .Save { let _ = save_picture(png, a.prefs, a.prefs.folder) } else { save_as(png, a.prefs) }
+            Mac.release(png)
+        }
+    }
 }
 
 pub fn drop_previews(mut a: App) needs { Mac } { while a.previews.len() > 0 { let p = a.previews.pop() catch { std.NotFound {} => { return } }; close_preview(move p); tidy_soon(mut a) } }
@@ -360,6 +411,10 @@ pub fn drop_settings(mut a: App) needs { Mac, std.Unsafe } {
 }
 
 pub fn act_on(mut a: App, what: u64) needs { Mac, std.Unsafe, objc.BlockRuntime } {
+    if what == EDITOR_TEXT {
+        for i in 0..a.editors.len() { if a.editors[i].field is .Some(_) { let o = end_text(mut a.editors[i]); after_edit(mut a, i, o); break } }
+        return
+    }
     if what >= CONTROLS {
         let i = what - CONTROLS
         if a.settings.len() == 0 { return }
@@ -519,6 +574,11 @@ pub fn settle_notes(mut a: App, until: u64) needs { Mac, std.Unsafe, objc.BlockR
     read_notes(mut a)
 }
 
+priv fn editor_of(a: App, window: u64) -> Option<u64> {
+    for i in 0..a.editors.len() { if a.editors[i].window.raw == window { return .Some(i) } }
+    .None
+}
+
 /// Handles at most one event and every note. Sleeps until something happens or `until` is reached.
 pub fn turn(mut a: App, until: u64) needs { Mac, std.Unsafe, objc.BlockRuntime } {
     let pool = Mac.pool_push()
@@ -526,6 +586,7 @@ pub fn turn(mut a: App, until: u64) needs { Mac, std.Unsafe, objc.BlockRuntime }
     let wake = until
     if a.timer != 0 && (wake == 0 || a.timer < wake) { wake = a.timer }
     if a.previews.len() > 0 && !a.previews[0].hover && !a.quiet && (wake == 0 || a.previews[0].until < wake) { wake = a.previews[0].until }
+    for e in a.editors { if e.pressed is .Some(p) { if wake == 0 || p.1 < wake { wake = p.1 } } }
     if a.tidy_at != 0 && (wake == 0 || a.tidy_at < wake) { wake = a.tidy_at }
     let now = std.perf.now_ns()
     let date = if wake == 0 { Mac.never(Mac.date_class()) } else { Mac.soon(Mac.date_class(), if wake > now { (wake - now).to_f64() / 1000000000.0 } else { 0.0 }) }
@@ -543,8 +604,20 @@ pub fn turn(mut a: App, until: u64) needs { Mac, std.Unsafe, objc.BlockRuntime }
                     if save_picture(a.previews[0].png, a.prefs, a.prefs.folder) is .Some(_) { drop_previews(mut a) }
                 }
                 .Close => drop_previews(mut a)
+                .Open => {
+                    let png = Mac.retain(a.previews[0].png)
+                    drop_previews(mut a)
+                    edit(mut a, png)
+                    Mac.release(png)
+                }
                 .Nothing => {}
             }
+        } else if editor_of(a, from) is .Some(i) {
+            let (what, used) = editor_event(mut a.editors[i], kind, e)
+            // macOS still brings the window to the front, moves and resizes it.
+            if !used { Mac.dispatch(a.app, e) }
+            if i < a.editors.len() { after_edit(mut a, i, what) }
+        } else if kind == 10 && a.settings.len() > 0 && from == a.settings[0].window.raw && field_key(e) {
         } else { Mac.dispatch(a.app, e) }
     }
     read_notes(mut a)
@@ -552,5 +625,12 @@ pub fn turn(mut a: App, until: u64) needs { Mac, std.Unsafe, objc.BlockRuntime }
     if a.timer != 0 && after >= a.timer { a.timer = 0; shoot_now(mut a, 1) }
     if a.previews.len() > 0 && !a.quiet && !a.previews[0].hover && after >= a.previews[0].until { drop_previews(mut a) }
     if a.tidy_at != 0 && after >= a.tidy_at { a.tidy_at = 0; tidy() }
+    for i in 0..a.editors.len() { if a.editors[i].pressed is .Some(p) { if after >= p.1 { bring_out(mut a.editors[i], p.0) } } }
+    let i = a.editors.len()
+    while i > 0 && !a.quiet {
+        i -= 1
+        let w = a.editors[i].window
+        if !Mac.is_visible(w) && !Mac.is_small(w) { drop_editor(mut a, i) } else { editor_resized(mut a.editors[i]) }
+    }
     if a.settings.len() > 0 && !a.quiet && !Mac.is_visible(a.settings[0].window) { drop_settings(mut a) }
 }

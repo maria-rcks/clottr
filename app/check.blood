@@ -63,7 +63,7 @@ priv fn pasted(a: App, w: u64, h: u64) -> bool needs { Mac, std.Unsafe } {
 }
 
 /// The parts of `--test`. Each runs under a guard of its own, so one exception doesn't end the test.
-const STEPS: [str; 8] = ["start", "shortcut", "waiting", "clipboard", "a newer copy", "windows", "screen", "memory afterwards"]
+const STEPS: [str; 9] = ["start", "shortcut", "waiting", "clipboard", "a newer copy", "windows", "editor", "screen", "memory afterwards"]
 
 @repr(C) @derive(Copy)
 pub struct Step { which: u64, app: u64, board: Obj, failed: u64 }
@@ -152,16 +152,87 @@ priv fn check_windows(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe,
     place(mut a)
     Mac.flush(Mac.transaction_class())
     let failed = say(a.pick.area == .Some(core.Area { x: 300, y: 200, w: 1201, h: 701 }), "selection laid out in ${ms(std.perf.now_ns() - from)}")
+    let before = memory_now()
     a.prefs.preview = true
     finish_pick(mut a, std.perf.now_ns())
     let _ = await_job(mut a)
     failed += say(a.previews.len() == 1, "preview built and hidden")
+    drop_previews(mut a)
+    rest(mut a, 800_000_000)
+    let with_preview = memory_now()
+    tell("a preview leaves ${mb(if with_preview > before { with_preview - before } else { 0 })} MB behind")
     a.settings.push(open_settings(a.prefs, a.hand, true))
     failed += say(a.settings[0].controls.len() == core.SET_LOGIN + 1 && !Mac.is_visible(a.settings[0].window), "settings built and hidden")
-    drop_previews(mut a)
     drop_settings(mut a)
+    rest(mut a, 800_000_000)
+    let with_settings = memory_now()
+    tell("the settings leave ${mb(if with_settings > with_preview { with_settings - with_preview } else { 0 })} MB behind")
     a.prefs.preview = false
     failed
+}
+
+/// Draws with the mouse as someone would, and pastes what comes out.
+priv fn check_editor(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, objc.BlockRuntime } {
+    let whole = whole_of(a)
+    a.prefs.copy = true
+    a.prefs.preview = false
+    let .Some(p) = made_up(whole.w.to_u64(), whole.h.to_u64()) else { return say(false, "picture in shared memory") }
+    let png = Obj { raw: pack(p.surface, Spot { x: 0, y: 0, w: whole.w, h: whole.h }, false, 0, 2) }
+    drop_picture(p)
+    let from = std.perf.now_ns()
+    edit(mut a, png)
+    Mac.flush(Mac.transaction_class())
+    let opened = std.perf.now_ns() - from
+    Mac.release(png)
+    if a.editors.len() != 1 { return say(false, "editor for a whole screen") }
+    let failed = say(!Mac.is_visible(a.editors[0].window), "editor for a whole screen laid out in ${ms(opened)}, hidden")
+    let frames: Vec<u64> = []
+    let readies: Vec<u64> = []
+    let good = true
+    for t in [core.Kind.Arrow, .Box, .Circle, .Pen, .Marker, .Step, .Blur, .Pixelate, .Erase, .Spotlight] {
+        a.editors[0].tool = .Draw(t)
+        let first = mouse_down(mut a.editors[0], 200.0, 150.0)
+        after_edit(mut a, 0, first)
+        for i in 1u64..12 {
+            let at = std.perf.now_ns()
+            mouse_moved(mut a.editors[0], 200.0 + i.to_f64() * 30.0, 150.0 + i.to_f64() * 18.0, 0)
+            frames.push(std.perf.now_ns() - at)
+        }
+        let done = std.perf.now_ns()
+        let what = mouse_up(mut a.editors[0])
+        good = good && what is .Changed
+        after_edit(mut a, 0, what)
+        if await_job(mut a) is .Some(_) { readies.push(std.perf.now_ns() - done) } else { good = false }
+        good = good && pasted(a, whole.w.to_u64(), whole.h.to_u64())
+    }
+    failed += say(good && a.editors[0].edit.now.marks.len() == 10, "ten marks drawn, each pasted back right after")
+    tell("one step of dragging: ${spread(mut frames)}")
+    tell("mouse up until the changed picture is ready to paste: ${spread(mut readies)}")
+    let word = letters("clottr", 40.0)
+    let ink: u64 = 0
+    for c in word.cover { if c > 128 { ink += 1 } }
+    failed += say(ink > 200 && ink < word.cover.len() / 2, "letters drawn, $ink of ${word.cover.len()} pixels")
+    a.editors[0].tool = .Crop
+    let start_crop = mouse_down(mut a.editors[0], 300.0, 200.0)
+    after_edit(mut a, 0, start_crop)
+    mouse_moved(mut a.editors[0], 500.0, 300.0, 0)
+    let cropped = mouse_up(mut a.editors[0])
+    after_edit(mut a, 0, cropped)
+    let _ = await_job(mut a)
+    let c = a.editors[0].edit.now.crop
+    failed += say(c.w < whole.w && pasted(a, c.w.to_u64(), c.h.to_u64()), "cropped to ${c.w}x${c.h} and pasted back")
+    let ground = next_ground(mut a.editors[0])
+    after_edit(mut a, 0, ground)
+    let _ = await_job(mut a)
+    failed += say(pasted(a, (c.w + 128).to_u64(), (c.h + 128).to_u64()), "with a backdrop")
+    let steps: u64 = 0
+    while a.editors[0].edit.undo() { steps += 1 }
+    failed += say(steps == 12, "$steps steps undone")
+    let open = memory_now()
+    drop_editor(mut a, 0)
+    rest(mut a, 800_000_000)
+    tell("${mb(open)} MB with a whole screen in the editor, ${mb(memory_now())} MB after closing it")
+    failed + say(a.editors.len() == 0, "closed without a question")
 }
 
 priv fn check_screen(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, objc.BlockRuntime } {
@@ -243,7 +314,8 @@ pub fn run_step(ctx: Option<std.ffi.Ptr<u8>>) {
             3 => check_clipboard(mut a)
             4 => check_newer(mut a)
             5 => check_windows(mut a)
-            6 => check_screen(mut a)
+            6 => check_editor(mut a)
+            7 => check_screen(mut a)
             _ => { let bad = check_memory(mut a); drop_keys(mut a); bad }
         }
         at.write(Step { app: std.hot.box_new<App>(move a), failed: s.failed + failed, ..s })
@@ -317,6 +389,24 @@ priv fn show() -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, objc.BlockRuntime 
     failed += photograph(a, "/tmp/clottr-windows.png")
     drop_previews(mut a)
     drop_settings(mut a)
+    // The editor with the photograph of a moment ago.
+    if Mac.data_file(Mac.data_class(), ns("/tmp/clottr-frozen.png")) is .Some(png) {
+        edit(mut a, png)
+        if a.editors.len() > 0 {
+            for (kind, x) in [(core.Kind.Arrow, 200.0f64), (.Box, 420.0), (.Blur, 640.0)] {
+                a.editors[0].tool = .Draw(kind)
+                let _ = mouse_down(mut a.editors[0], x, 200.0)
+                mouse_moved(mut a.editors[0], x + 160.0, 300.0, 0)
+                let _ = mouse_up(mut a.editors[0])
+            }
+            Mac.show(a.editors[0].window)
+            let end = std.perf.now_ns() + 700_000_000
+            while std.perf.now_ns() < end { settle_notes(mut a, end) }
+            failed += photograph(a, "/tmp/clottr-editor.png")
+            a.editors[0].stale = false
+            drop_editor(mut a, 0)
+        }
+    }
     drop_keys(mut a)
     failed
 }

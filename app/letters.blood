@@ -1,0 +1,95 @@
+/// Text as coverage, drawn by Core Text. `core` lays the color over the picture.
+namespace clottr
+
+/// `text` in the system's bold font, `size` pixels high, one line for each line of the text.
+pub fn letters(text: str, size: f64) -> core.Letters needs { Mac, std.Unsafe } {
+    let font = Mac.bold(Mac.font_class(), size)
+    let how = Mac.autorelease(Mac.new(Mac.dictionary_class()))
+    Mac.put(how, font, Mac.key_font().read())
+    Mac.put(how, Mac.yes_number(Mac.number_class(), true), Mac.key_context_color().read())
+    let lines: Vec<Obj> = []
+    let wide: f64 = 1.0
+    let up: f64 = 0.0
+    let down: f64 = 0.0
+    for part in text.split("\n") {
+        // An empty line still takes its height.
+        let rich = Mac.rich_text(0, ns(if part.is_empty() { " " } else { part.clone() }), how)
+        let line = Mac.text_line(rich)
+        Mac.release(rich)
+        let a: f64 = 0.0
+        let d: f64 = 0.0
+        let l: f64 = 0.0
+        let w = Mac.line_size(line, mut a, mut d, mut l)
+        if w > wide { wide = w }
+        if a > up { up = a }
+        if d > down { down = d }
+        lines.push(line)
+    }
+    let step = (up + down).ceil()
+    let w = wide.ceil().to_u64() + 2
+    let h = (step * lines.len().to_f64()).to_u64() + 2
+    let cover: Vec<u8> = Vec.filled(w * h, 0)
+    let gray = Mac.gray_space()
+    let on = Mac.bitmap_of_bytes(mut cover, w, h, 8, w, gray, 0)
+    Mac.release(gray)
+    if on is .Some(c) {
+        Mac.fill_gray(c, 1.0, 1.0)
+        for i in 0..lines.len() {
+            Mac.text_at(c, 1.0, h.to_f64() - 1.0 - step * i.to_f64() - up.ceil())
+            Mac.draw_line(lines[i], c)
+        }
+        Mac.release(c)
+    }
+    for line in lines { Mac.release(line) }
+    core.Letters { w, h, cover: move cover }
+}
+
+/// The pixels of a PNG, premultiplied, as `core` paints on them.
+pub fn pixels_of(png: Obj) -> Option<(Vec<u32>, core.Shape)> needs { Mac } {
+    let .Some(source) = Mac.picture_source(png, 0) else { return .None }
+    defer Mac.release(source)
+    let .Some(image) = Mac.whole_picture(source, 0, 0) else { return .None }
+    defer Mac.release(image)
+    let w = Mac.image_width(image)
+    let h = Mac.image_height(image)
+    let px: Vec<u32> = Vec.filled(w * h, 0)
+    let space = Mac.color_space(ns("kCGColorSpaceSRGB"))
+    let on = Mac.bitmap_of_pixels(mut px, w, h, 8, w * 4, space, 8194)
+    Mac.release(space)
+    let .Some(c) = on else { return .None }
+    Mac.draw_image(c, Rect { x: 0.0, y: 0.0, w: w.to_f64(), h: h.to_f64() }, image)
+    Mac.release(c)
+    .Some((move px, core.Shape { w, h, row: w }))
+}
+
+/// Pixels as something a layer can show. The caller owns it.
+pub fn image_of_pixels(px: [u32], w: u64, h: u64) -> Option<Obj> needs { Mac } {
+    let data = Mac.pixel_data(0, px, w * h * 4)
+    let from = Mac.data_provider(data)
+    Mac.release(data)
+    let space = Mac.color_space(ns("kCGColorSpaceSRGB"))
+    let image = Mac.new_image(w, h, 8, 32, w * 4, space, 8194, from, 0, false, 0)
+    Mac.release(space)
+    Mac.release(from)
+    image
+}
+
+/// One of clottr's signs as an image, `points` wide on a screen of `scale`. The caller owns it.
+pub fn sign(path: str, grid: f32, points: f64, scale: f64, ink: u32) -> Option<Obj> needs { Mac } {
+    let n = (points * scale).to_u64()
+    let l = core.drawn_sign(path, grid, n, if path == core.SIGN_PIXELATE || path == core.LOGO { 0.0 } else { core.SIGN_LINE })
+    let px: Vec<u32> = Vec.with_capacity(n * n)
+    for c in l.cover {
+        // Premultiplied, as layers want it.
+        let a = c.to_u32()
+        px.push(a << 24 | (((ink >> 16) & 255) * a / 255) << 16 | (((ink >> 8) & 255) * a / 255) << 8 | (ink & 255) * a / 255)
+    }
+    image_of_pixels(px, n, n)
+}
+
+/// A sign as a layer of its own.
+pub fn sign_layer(parent: Obj, a: Rect, path: str, scale: f64) needs { Mac } {
+    let face = new_layer(parent)
+    Mac.set_frame(face, a)
+    if sign(path, core.SIGN_GRID, a.w, scale, core.INK) is .Some(s) { Mac.set_contents(face, s); Mac.release(s) }
+}

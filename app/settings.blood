@@ -52,14 +52,8 @@ pub fn open_settings(prefs: Prefs, hand: Obj, quiet: bool) -> Settings needs { M
             }
             .Check => {
                 let k = Mac.check_box(Mac.button_class(), ns(line.text), hand, act)
-                let state = match i {
-                    4 => prefs.copy
-                    5 => prefs.preview
-                    6 => prefs.save
-                    10 => prefs.half
-                    11 => prefs.shadow
-                    _ => login_is_on()
-                }
+                let state = if i == core.SET_COPY { prefs.copy } else if i == core.SET_PREVIEW { prefs.preview } else if i == core.SET_EDITOR { prefs.editor }
+                    else if i == core.SET_SAVE { prefs.save } else if i == core.SET_HALF { prefs.half } else if i == core.SET_SHADOW { prefs.shadow } else { login_is_on() }
                 Mac.set_state(k, on(state))
                 k
             }
@@ -90,6 +84,7 @@ pub fn change_setting(s: Settings, i: u64, mut prefs: Prefs) needs { Mac, std.Un
     let c = s.controls[i]
     if i == core.SET_COPY { prefs.copy = Mac.state(c) == 1; keep_switch("copy", prefs.copy) }
     if i == core.SET_PREVIEW { prefs.preview = Mac.state(c) == 1; keep_switch("preview", prefs.preview) }
+    if i == core.SET_EDITOR { prefs.editor = Mac.state(c) == 1; keep_switch("editor", prefs.editor) }
     if i == core.SET_SAVE { prefs.save = Mac.state(c) == 1; keep_switch("save", prefs.save) }
     if i == core.SET_HALF { prefs.half = Mac.state(c) == 1; keep_switch("half", prefs.half) }
     if i == core.SET_SHADOW { prefs.shadow = Mac.state(c) == 1; keep_switch("shadow", prefs.shadow) }
