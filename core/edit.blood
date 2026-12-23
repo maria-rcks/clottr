@@ -1,4 +1,4 @@
-/// One open picture: the original, what was done to it, and the way back.
+/// What was done to a picture, and the way back. The pixels of the original stay with the caller.
 namespace core
 
 /// Around the picture: space in pixels, and two colors that run into each other from corner to corner.
@@ -10,7 +10,7 @@ pub struct Backdrop { pub pad: i64, pub radius: f32, pub from: u32, pub to: u32 
 pub struct State { pub marks: Vec<Mark>, pub crop: Area, pub backdrop: Option<Backdrop>, pub half: bool }
 
 pub struct Edit {
-    pub px: Vec<u32>, pub shape: Shape
+    pub shape: Shape
     /// Whether parts of the original are see-through, as the corners of a window are.
     pub clear: bool
     pub now: State, pub past: Vec<State>, pub future: Vec<State>
@@ -18,10 +18,15 @@ pub struct Edit {
     pub chosen: Option<u64>
 }
 
-pub fn Edit.open(move px: Vec<u32>, shape: Shape) -> Edit {
-    let clear = false
-    for p in px { if p >> 24 != 255 { clear = true; break } }
-    Edit { px: move px, shape, clear, now: State { marks: [], crop: shape.area(), backdrop: .None, half: false }, past: [], future: [], chosen: .None }
+/// Whether any pixel is see-through.
+pub fn is_clear(px: [u32], s: Shape) -> bool {
+    for y in 0..s.h { for p in px[y * s.row..y * s.row + s.w] { if p >> 24 != 255 { return true } } }
+    false
+}
+
+pub fn Edit.open(px: [u32], shape: Shape) -> Edit { Edit.of(shape, is_clear(px, shape)) }
+pub fn Edit.of(shape: Shape, clear: bool) -> Edit {
+    Edit { shape, clear, now: State { marks: [], crop: shape.area(), backdrop: .None, half: false }, past: [], future: [], chosen: .None }
 }
 
 /// Call before a change, so that undo leads back to here.
@@ -64,66 +69,82 @@ pub fn Edit.next_step(e: Edit) -> u32 {
 /// Where the screen has to be drawn again when a mark changes. A spotlight reaches everything.
 pub fn Edit.touched(e: Edit, m: Mark) -> Area { if m.kind is .Spotlight { e.shape.area() } else { m.reach().within(e.shape.area()) } }
 
-priv fn halved(f: Framed) -> Framed {
-    let w = std.num.max<u64>(1, f.shape.w / 2)
-    let h = std.num.max<u64>(1, f.shape.h / 2)
-    let out: Vec<u32> = Vec.with_capacity(w * h)
-    for y in 0..h { for x in 0..w {
+pub fn halved_shape(s: Shape) -> Shape { let w = std.num.max<u64>(1, s.w / 2); Shape { w, h: std.num.max<u64>(1, s.h / 2), row: w } }
+
+pub fn halved_into(px: [u32], s: Shape, mut out: [u32]) {
+    let to = halved_shape(s)
+    for y in 0..to.h { for x in 0..to.w {
         let r: u32 = 0
         let g: u32 = 0
         let b: u32 = 0
         let o: u32 = 0
         for k in 0u64..4 {
-            let sx = std.num.min<u64>(f.shape.w - 1, 2 * x + k % 2)
-            let sy = std.num.min<u64>(f.shape.h - 1, 2 * y + k / 2)
-            let p = f.px[sy * f.shape.row + sx]
+            let sx = std.num.min<u64>(s.w - 1, 2 * x + k % 2)
+            let sy = std.num.min<u64>(s.h - 1, 2 * y + k / 2)
+            let p = px[sy * s.row + sx]
             r += (p >> 16) & 255
             g += (p >> 8) & 255
             b += p & 255
             o += p >> 24
         }
-        out.push(((o + 2) / 4) << 24 | ((r + 2) / 4) << 16 | ((g + 2) / 4) << 8 | (b + 2) / 4)
+        out[y * to.w + x] = ((o + 2) / 4) << 24 | ((r + 2) / 4) << 16 | ((g + 2) / 4) << 8 | (b + 2) / 4
     } }
-    Framed { px: move out, shape: Shape { w, h, row: w } }
 }
 
-/// `f` with rounded corners and a shadow on a colored ground.
-pub fn on_ground(f: Framed, b: Backdrop) -> Framed {
+pub fn ground_shape(s: Shape, b: Backdrop) -> Shape { framed_shape(s, b.pad.to_u64()) }
+
+/// A picture with rounded corners and a shadow on a colored ground. `room` has to be zero.
+pub fn on_ground_into(px: [u32], s: Shape, b: Backdrop, mut room: [u32], mut out: [u32]) {
     let pad = b.pad.to_u64()
-    let w = f.shape.w + 2 * pad
-    let h = f.shape.h + 2 * pad
-    // The shadow comes from the picture's shape alone.
-    let shape: Vec<u32> = Vec.with_capacity(f.shape.w * f.shape.h)
-    let end = Pt { x: f.shape.w.to_f32(), y: f.shape.h.to_f32() }
+    let to = ground_shape(s, b)
+    let end = Pt { x: s.w.to_f32(), y: s.h.to_f32() }
     let zero = Pt { x: 0.0, y: 0.0 }
-    for y in 0..f.shape.h { for x in 0..f.shape.w {
-        let edge = x.to_f32() < b.radius || y.to_f32() < b.radius || x.to_f32() > end.x - b.radius - 1.0 || y.to_f32() > end.y - b.radius - 1.0
-        let c = if edge { cover_at(to_box(Pt { x: x.to_f32() + 0.5, y: y.to_f32() + 0.5 }, zero, end, b.radius)) } else { 256 }
-        shape.push(std.num.min<u32>(255, c) << 24)
+    let f = soft_of(to.w, to.h)
+    let drop = pad / 4
+    for y in 0..f.h { for x in 0..f.w {
+        // The shadow comes from the picture's shape alone.
+        let d = to_box(Pt { x: (x * 4).to_f32() + 0.5 - pad.to_f32(), y: (y * 4).to_f32() + 0.5 - (pad + drop).to_f32() }, zero, end, b.radius)
+        room[y * f.w + x] = std.num.min<u32>(255, cover_at(d)) << 8
     } }
-    let shade = framed(shape, f.shape, pad)
-    let out: Vec<u32> = Vec.with_capacity(w * h)
-    for y in 0..h { for x in 0..w {
-        let ground = 0xff00_0000 | mix(b.from, b.to, ((x + y) * 256 / (w + h)).to_u32())
-        let s = if pad == 0 { shape[y * f.shape.w + x] } else { shade.px[y * w + x] }
-        let dark = mix(ground, 0, (s >> 24) + (s >> 31))
-        if x >= pad && y >= pad && x < pad + f.shape.w && y < pad + f.shape.h {
-            let c = shape[(y - pad) * f.shape.w + x - pad] >> 24
-            // Cut to the round corner first, then laid on the ground.
-            out.push(over(dark, blend(0, f.px[(y - pad) * f.shape.row + x - pad], c + (c >> 7))))
-        } else { out.push(dark) }
+    if pad > 0 { soften_shape(f, pad, mut room) }
+    let near = b.radius + 1.0
+    for y in 0..to.h { for x in 0..to.w {
+        let ground = 0xff00_0000 | mix(b.from, b.to, ((x + y) * 256 / (to.w + to.h)).to_u32())
+        let c: u32 = 0
+        let p: u32 = 0
+        if x >= pad && y >= pad && x < pad + s.w && y < pad + s.h {
+            let fx = (x - pad).to_f32()
+            let fy = (y - pad).to_f32()
+            let edge = fx < near || fy < near || fx > end.x - near - 1.0 || fy > end.y - near - 1.0
+            c = if edge { cover_at(to_box(Pt { x: fx + 0.5, y: fy + 0.5 }, zero, end, b.radius)) } else { 256 }
+            p = px[(y - pad) * s.row + x - pad]
+            if c == 256 && p >> 24 == 255 { out[y * to.w + x] = p; continue }
+        }
+        let dark = soft_at(f, room, x, y) * 45 / 100
+        // Cut to the round corner first, then laid on the ground.
+        out[y * to.w + x] = over(mix(ground, 0, dark), blend(0, p, c))
     } }
-    Framed { px: move out, shape: Shape { w, h, row: w } }
 }
 
-/// The finished picture, as it is copied and saved.
-pub fn Edit.finished(e: Edit) -> Framed {
+/// The finished picture, as it is copied and saved, in memory of its own.
+pub fn Edit.finished(e: Edit, px: [u32]) -> Framed {
     let crop = e.now.crop.within(e.shape.area())
     let w = crop.w.to_u64()
-    let out = Framed { px: painted(e.px, e.shape, e.now.marks, crop), shape: Shape { w, h: crop.h.to_u64(), row: w } }
-    if e.now.backdrop is .Some(b) { out = on_ground(out, b) }
-    if e.now.half { out = halved(out) }
-    out
+    let f = Framed { px: painted(px, e.shape, e.now.marks, crop), shape: Shape { w, h: crop.h.to_u64(), row: w } }
+    if e.now.backdrop is .Some(b) {
+        let to = ground_shape(f.shape, b)
+        let room: Vec<u32> = Vec.filled(soft_room(to.w, to.h), 0)
+        let out: Vec<u32> = Vec.filled(to.w * to.h, 0)
+        on_ground_into(f.px, f.shape, b, mut room, mut out)
+        f = Framed { px: move out, shape: to }
+    }
+    if e.now.half {
+        let to = halved_shape(f.shape)
+        let out: Vec<u32> = Vec.filled(to.w * to.h, 0)
+        halved_into(f.px, f.shape, mut out)
+        f = Framed { px: move out, shape: to }
+    }
+    f
 }
 
 /// Whether the finished picture needs to say how see-through it is.

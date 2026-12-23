@@ -53,7 +53,7 @@ priv fn average(px: [u32], s: Shape, a: Area) -> u32 {
 
 /// Squares of one color. Their size depends on the mark alone, so no trace of what was there is left
 /// but one average per square.
-priv fn pixelate(px: [u32], s: Shape, mut out: [u32], view: Area, a: Area, cell: i64) {
+priv fn pixelate(px: [u32], s: Shape, mut out: [u32], view: Area, wide: i64, a: Area, cell: i64) {
     let y = a.y
     while y < a.bottom() {
         let x = a.x
@@ -62,7 +62,7 @@ priv fn pixelate(px: [u32], s: Shape, mut out: [u32], view: Area, a: Area, cell:
             let seen = square.within(view)
             if !seen.is_empty() {
                 let c = average(px, s, square)
-                for v in seen.y..seen.bottom() { for u in seen.x..seen.right() { out[((v - view.y) * view.w + u - view.x).to_u64()] = c } }
+                for v in seen.y..seen.bottom() { for u in seen.x..seen.right() { out[((v - view.y) * wide + u - view.x).to_u64()] = c } }
             }
             x += cell
         }
@@ -71,7 +71,7 @@ priv fn pixelate(px: [u32], s: Shape, mut out: [u32], view: Area, a: Area, cell:
 }
 
 /// Smooth instead of square, made from the same averages, so it gives away no more than they do.
-priv fn blur(px: [u32], s: Shape, mut out: [u32], view: Area, a: Area, cell: i64) {
+priv fn blur(px: [u32], s: Shape, mut out: [u32], view: Area, wide: i64, a: Area, cell: i64) {
     let seen = a.within(view)
     if seen.is_empty() { return }
     // Only the squares around what is seen are worked out. One more on each side stands for the edge.
@@ -96,13 +96,13 @@ priv fn blur(px: [u32], s: Shape, mut out: [u32], view: Area, a: Area, cell: i64
             let kx = ((fx % cell) * 256 / cell).to_u32()
             let top = blend(grid[j * cols + i], grid[j * cols + i + 1], kx)
             let low = blend(grid[(j + 1) * cols + i], grid[(j + 1) * cols + i + 1], kx)
-            out[((v - view.y) * view.w + u - view.x).to_u64()] = blend(top, low, ky)
+            out[((v - view.y) * wide + u - view.x).to_u64()] = blend(top, low, ky)
         }
     }
 }
 
 /// Fills an area with what surrounds it: each pixel takes from the four sides, the nearest most.
-priv fn erase(px: [u32], s: Shape, mut out: [u32], view: Area, a: Area) {
+priv fn erase(px: [u32], s: Shape, mut out: [u32], view: Area, wide: i64, a: Area) {
     let seen = a.within(view)
     let all = s.area()
     for v in seen.y..seen.bottom() { for u in seen.x..seen.right() {
@@ -125,18 +125,18 @@ priv fn erase(px: [u32], s: Shape, mut out: [u32], view: Area, a: Area) {
             b += (p & 255).to_u64() * near
             sum += near
         }
-        if sum > 0 { out[((v - view.y) * view.w + u - view.x).to_u64()] = 0xff00_0000 | ((r / sum) << 16 | (g / sum) << 8 | b / sum).to_u32() }
+        if sum > 0 { out[((v - view.y) * wide + u - view.x).to_u64()] = 0xff00_0000 | ((r / sum) << 16 | (g / sum) << 8 | b / sum).to_u32() }
     } }
 }
 
 /// How large the squares of blur and pixelate are.
 priv fn cell_of(m: Mark) -> i64 { std.num.max<i64>(6, (m.size * 3.0).to_i64()) }
 
-priv fn stamp(mut out: [u32], view: Area, l: Letters, x: i64, y: i64, color: u32) {
+priv fn stamp(mut out: [u32], view: Area, wide: i64, l: Letters, x: i64, y: i64, color: u32) {
     let seen = Area { x, y, w: l.w.to_i64(), h: l.h.to_i64() }.within(view)
     for v in seen.y..seen.bottom() { for u in seen.x..seen.right() {
         let c = l.cover[(v - y).to_u64() * l.w + (u - x).to_u64()].to_u32()
-        if c > 0 { let at = ((v - view.y) * view.w + u - view.x).to_u64(); out[at] = mix(out[at], color, c + (c >> 7)) }
+        if c > 0 { let at = ((v - view.y) * wide + u - view.x).to_u64(); out[at] = mix(out[at], color, c + (c >> 7)) }
     } }
 }
 
@@ -172,8 +172,8 @@ priv fn marked(p: u32, color: u32, cover: u32, light: bool) -> u32 {
     mix(p, out, cover)
 }
 
-priv fn draw(px: [u32], s: Shape, mut out: [u32], view: Area, m: Mark) {
-    if m.kind is .Text { stamp(mut out, view, m.letters, m.a.x.floor().to_i64(), m.a.y.floor().to_i64(), m.color); return }
+priv fn draw(px: [u32], s: Shape, mut out: [u32], view: Area, wide: i64, m: Mark) {
+    if m.kind is .Text { stamp(mut out, view, wide, m.letters, m.a.x.floor().to_i64(), m.a.y.floor().to_i64(), m.color); return }
     let seen = m.reach().within(view)
     if seen.is_empty() { return }
     let course = m.course()
@@ -192,26 +192,26 @@ priv fn draw(px: [u32], s: Shape, mut out: [u32], view: Area, m: Mark) {
             for v in block.y..block.bottom() { for u in block.x..block.right() {
                 let c = if middle < -room { 256 } else { cover_at(m.distance(course, Pt { x: u.to_f32() + 0.5, y: v.to_f32() + 0.5 })) }
                 if c == 0 { continue }
-                let at = ((v - view.y) * view.w + u - view.x).to_u64()
+                let at = ((v - view.y) * wide + u - view.x).to_u64()
                 out[at] = if m.kind is .Marker { marked(out[at], m.color, c, light) } else { mix(out[at], m.color, c) }
             } }
         }
         by += BLOCK
     }
-    if m.kind is .Step { stamp(mut out, view, m.letters, (m.a.x - m.letters.w.to_f32() / 2.0).round().to_i64(), (m.a.y - m.letters.h.to_f32() / 2.0).round().to_i64(), ink_on(m.color)) }
+    if m.kind is .Step { stamp(mut out, view, wide, m.letters, (m.a.x - m.letters.w.to_f32() / 2.0).round().to_i64(), (m.a.y - m.letters.h.to_f32() / 2.0).round().to_i64(), ink_on(m.color)) }
 }
 
-priv fn effect(px: [u32], s: Shape, mut out: [u32], view: Area, m: Mark, a: Area) {
+priv fn effect(px: [u32], s: Shape, mut out: [u32], view: Area, wide: i64, m: Mark, a: Area) {
     match m.kind {
-        .Pixelate => pixelate(px, s, mut out, view, a, cell_of(m))
-        .Blur => blur(px, s, mut out, view, a, cell_of(m))
-        _ => erase(px, s, mut out, view, a)
+        .Pixelate => pixelate(px, s, mut out, view, wide, a, cell_of(m))
+        .Blur => blur(px, s, mut out, view, wide, a, cell_of(m))
+        _ => erase(px, s, mut out, view, wide, a)
     }
 }
 
 /// Lets an effect fade out over the pixels around it. Inside, every pixel stays fully covered, so the
 /// soft edge shows nothing of what was hidden.
-priv fn soften(px: [u32], s: Shape, mut out: [u32], view: Area, m: Mark, a: Area) {
+priv fn soften(px: [u32], s: Shape, mut out: [u32], view: Area, wide: i64, m: Mark, a: Area) {
     let around = Area { x: a.x - SOFT, y: a.y - SOFT, w: a.w + 2 * SOFT, h: a.h + 2 * SOFT }.within(view)
     for v in around.y..around.bottom() {
         let u = around.x
@@ -221,8 +221,8 @@ priv fn soften(px: [u32], s: Shape, mut out: [u32], view: Area, m: Mark, a: Area
             let far = std.num.max<i64>(if u < near.x { near.x - u } else { u - near.x }, if v < near.y { near.y - v } else { v - near.y })
             // The nearest covered pixel, worked out by itself because it may lie outside the view.
             let one: [u32; 1] = [0u32; 1]
-            effect(px, s, mut one, Area { x: near.x, y: near.y, w: 1, h: 1 }, m, a)
-            let at = ((v - view.y) * view.w + u - view.x).to_u64()
+            effect(px, s, mut one, Area { x: near.x, y: near.y, w: 1, h: 1 }, 1, m, a)
+            let at = ((v - view.y) * wide + u - view.x).to_u64()
             out[at] = blend(out[at], one[0], (256 * (SOFT + 1 - far) / (SOFT + 1)).to_u32())
             u += 1
         }
@@ -235,22 +235,37 @@ priv fn to_spots(marks: [Mark], p: Pt) -> f32 {
     near
 }
 
+/// Whether a mark changes anything in `view`.
+pub fn is_marked(s: Shape, marks: [Mark], view: Area) -> bool {
+    for m in marks { if m.kind is .Spotlight || !m.reach().within(s.area()).within(view).is_empty() { return true } }
+    false
+}
+
 /// The part `view` of the picture with all its marks, line by line without gaps.
 pub fn painted(px: [u32], s: Shape, marks: [Mark], view: Area) -> Vec<u32> {
     let view = view.within(s.area())
-    let out: Vec<u32> = Vec.with_capacity((view.w * view.h).to_u64())
+    let out: Vec<u32> = Vec.filled((view.w * view.h).to_u64(), 0)
+    painted_into(px, s, marks, view, mut out, view.w.to_u64())
+    out
+}
+
+/// The same into memory of the caller, whose lines are `row` pixels apart.
+pub fn painted_into(px: [u32], s: Shape, marks: [Mark], view: Area, mut out: [u32], row: u64) {
+    let view = view.within(s.area())
+    if view.is_empty() { return }
+    let wide = row.to_i64()
     for y in view.y..view.bottom() {
-        let at = y.to_u64() * s.row + view.x.to_u64()
-        for p in px[at..at + view.w.to_u64()] { out.push(p) }
+        let from = y.to_u64() * s.row + view.x.to_u64()
+        let to = (y - view.y).to_u64() * row
+        for i in 0..view.w.to_u64() { out[to + i] = px[from + i] }
     }
-    if view.is_empty() { return out }
     let lit = false
     for m in marks {
         let a = m.covered(s.area())
         if m.kind is .Spotlight { lit = true }
         if !m.kind.is_effect() || a.is_empty() || m.reach().within(view).is_empty() { continue }
-        effect(px, s, mut out, view, m, a)
-        soften(px, s, mut out, view, m, a)
+        effect(px, s, mut out, view, wide, m, a)
+        soften(px, s, mut out, view, wide, m, a)
     }
     if lit {
         // Several spotlights add up. What none of them reaches gets dark, also block by block.
@@ -264,7 +279,7 @@ pub fn painted(px: [u32], s: Shape, marks: [Mark], view: Area) -> Vec<u32> {
                 if middle < -13.0 { continue }
                 for v in block.y..block.bottom() { for u in block.x..block.right() {
                     let lit_here = if middle > 13.0 { 0 } else { cover_at(to_spots(marks, Pt { x: u.to_f32() + 0.5, y: v.to_f32() + 0.5 })) }
-                    let at = ((v - view.y) * view.w + u - view.x).to_u64()
+                    let at = ((v - view.y) * wide + u - view.x).to_u64()
                     let p = out[at]
                     out[at] = (p & 0xff00_0000) | (blend(p, 0, (256 - lit_here) * SHADE / 256) & 0xff_ffff)
                 } }
@@ -272,6 +287,5 @@ pub fn painted(px: [u32], s: Shape, marks: [Mark], view: Area) -> Vec<u32> {
             by += BLOCK
         }
     }
-    for m in marks { if !m.kind.is_effect() && !(m.kind is .Spotlight) { draw(px, s, mut out, view, m) } }
-    out
+    for m in marks { if !m.kind.is_effect() && !(m.kind is .Spotlight) { draw(px, s, mut out, view, wide, m) } }
 }

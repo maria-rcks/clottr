@@ -228,7 +228,7 @@ priv fn marked(px: [u32], s: core.Shape) -> core.Framed {
     let a = core.Area { x: 700, y: 440, w: 1400, h: 900 }
     let own: Vec<u32> = Vec.with_capacity((a.w * a.h).to_u64())
     for y in 0u64..900 { for p in px[(y + 440) * s.row + 700..(y + 440) * s.row + 2100] { own.push(p) } }
-    let e = core.Edit.open(move own, core.Shape { w: 1400, h: 900, row: 1400 })
+    let e = core.Edit.open(own, core.Shape { w: 1400, h: 900, row: 1400 })
     let add = [
         (core.Kind.Blur, 60.0f32, 60.0f32, 560.0f32, 130.0f32, core.ACCENT, 6.0f32), (core.Kind.Pixelate, 60.0, 560.0, 480.0, 640.0, core.ACCENT, 6.0), (core.Kind.Erase, 900.0, 60.0, 1340.0, 130.0, core.ACCENT, 6.0),
         (core.Kind.Arrow, 1160.0, 640.0, 830.0, 440.0, core.ACCENT, 10.0), (core.Kind.Box, 180.0, 140.0, 820.0, 540.0, 0xFFD60A, 8.0), (core.Kind.Circle, 900.0, 200.0, 1300.0, 420.0, 0x30D158, 8.0),
@@ -246,7 +246,7 @@ priv fn marked(px: [u32], s: core.Shape) -> core.Framed {
         for i in 1u64..40 { m.path.push(core.Pt { x: x0 + i.to_f32() * 13.0, y: if kind is .Pen { y0 + (if i / 5 % 2 == 0 { (i % 5).to_f32() } else { 5.0 - (i % 5).to_f32() }) * 9.0 } else { y0 } }) }
         e.now.marks.push(move m)
     }
-    e.finished()
+    e.finished(own)
 }
 
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
