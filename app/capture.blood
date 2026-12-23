@@ -1,0 +1,105 @@
+/// Pictures of the screen through ScreenCaptureKit. What takes long, asking macOS for its displays,
+/// happens before the shortcut comes. A picture stays in the memory the system drew it into.
+namespace clottr
+
+const SECOND: i64 = 1_000_000_000
+const BGRA: u32 = 0x4247_5241
+
+/// What a completion handler on another thread hands back.
+@repr(C) @derive(Copy)
+pub struct Answer { value: u64, error: u64, at: u64 }
+
+/// A display, ready to be captured.
+@derive(Copy)
+pub struct Ready { filter: Obj, config: Obj, frame: Rect, width: u64, height: u64, hides_own: bool }
+
+/// A finished picture: `surface` can be shown by a layer and read by the processor without a copy.
+@derive(Copy)
+pub struct Picture { sample: Obj, surface: Obj, width: u64, height: u64, row: u64 }
+
+/// Runs `start` with a handler and waits for its answer, at most five seconds.
+priv fn answer_of(start: (objc.OnceBlock<fn(Option<Obj>, Option<Obj>) -> ()>) -> ()) -> Result<Answer, str> needs { Mac, std.Unsafe, objc.BlockRuntime } {
+    let slot = Mac.calloc(1, 24)
+    let done = Mac.semaphore(0)
+    let block = Mac.pair_block() { value, error =>
+        let v: u64 = if value is .Some(o) { Mac.retain(o).raw } else { 0 }
+        let e: u64 = if error is .Some(o) { Mac.retain(o).raw } else { 0 }
+        std.ffi.MutPtr.from_raw<Answer>(slot).write(Answer { value: v, error: e, at: std.perf.now_ns() })
+        let _ = Mac.signal(done)
+    }
+    start(block)
+    let late = Mac.wait(done, Mac.after(0, 5 * SECOND)) != 0
+    objc.once_block_release(move block)
+    // A late answer still writes to the slot, so only an answered one is given back.
+    if late { return .Err("no answer in 5 s") }
+    let a = std.ffi.Ptr.from_raw<Answer>(slot).read()
+    Mac.free(slot)
+    Mac.drop_semaphore(done)
+    if a.value == 0 {
+        return .Err(if a.error == 0 { "no reason given" } else { text_of(Mac.describe(Obj { raw: a.error })) })
+    }
+    .Ok(a)
+}
+
+/// Prepares display `id`. With `hide_own`, clottr's own windows stay out of the picture.
+pub fn prepare(id: u32, hide_own: bool) -> Result<Ready, str> needs { Mac, std.Unsafe, objc.BlockRuntime } {
+    let found = answer_of() { block => Mac.content(Mac.content_class(), false, false, block) }
+    let content = match found { .Ok(a) => Obj { raw: a.value }, .Err(e) => { return .Err(e) } }
+    let displays = Mac.displays(content)
+    let own = Mac.new(Mac.array_class())
+    let apps = Mac.applications(content)
+    for i in 0..Mac.count(apps) {
+        let one = Mac.at(apps, i)
+        if hide_own && Mac.process_id(one) == Mac.pid() { Mac.add(own, one) }
+    }
+    for i in 0..Mac.count(displays) {
+        let display = Mac.at(displays, i)
+        if Mac.display_id(display) != id { continue }
+        let filter = Mac.init_filter(Mac.alloc(Mac.filter_class()), display, own, Mac.new(Mac.array_class()))
+        let scale = Mac.pixel_scale(filter).to_f64()
+        let frame = Mac.frame(display)
+        let width = (frame.w * scale).to_u64()
+        let height = (frame.h * scale).to_u64()
+        let config = Mac.new(Mac.config_class())
+        Mac.set_width(config, width)
+        Mac.set_height(config, height)
+        Mac.set_shows_cursor(config, false)
+        Mac.set_pixel_format(config, BGRA)
+        Mac.set_color_space_name(config, Mac.srgb_name().read())
+        Mac.set_resolution(config, 1)
+        return .Ok(Ready { filter, config, frame, width, height, hides_own: Mac.count(own) > 0 })
+    }
+    .Err("display not found")
+}
+
+pub fn take(r: Ready) -> Result<Picture, str> needs { Mac, std.Unsafe, objc.BlockRuntime } {
+    let got = answer_of() { block => Mac.shoot(Mac.shot_class(), r.filter, r.config, block) }
+    let sample = match got { .Ok(a) => Obj { raw: a.value }, .Err(e) => { return .Err(e) } }
+    let .Some(image) = Mac.image_of(sample) else { return .Err("picture without pixels") }
+    let .Some(surface) = Mac.surface_of(image) else { return .Err("picture outside shared memory") }
+    .Ok(Picture { sample, surface, width: Mac.surface_width(surface), height: Mac.surface_height(surface), row: Mac.row_bytes(surface) })
+}
+
+pub fn drop_picture(p: Picture) needs { Mac } { Mac.release(p.sample) }
+
+/// Finishes the PNG that `writer` was made for, with Apple's encoder, and gives `writer` back.
+priv fn encode(p: Picture, writer: Option<Obj>) -> bool needs { Mac } {
+    let .Some(to) = writer else { return false }
+    defer Mac.release(to)
+    let .Some(pixels) = Mac.image_of(p.sample) else { return false }
+    let image: u64 = 0
+    if Mac.cg_image(pixels, 0, mut image) != 0 { return false }
+    Mac.add_image(to, Obj { raw: image }, 0)
+    Mac.release(Obj { raw: image })
+    Mac.finish(to)
+}
+
+pub fn write_png(p: Picture, path: std.ffi.CStr) -> bool needs { Mac } {
+    let url = Mac.file_url(Mac.url_class(), Mac.string(Mac.string_class(), path))
+    encode(p, Mac.file_writer(url, Mac.string(Mac.string_class(), c"public.png"), 1, 0))
+}
+
+pub fn png_data(p: Picture) -> Option<Obj> needs { Mac } {
+    let data = Mac.new(Mac.data_class())
+    if encode(p, Mac.data_writer(data, Mac.string(Mac.string_class(), c"public.png"), 1, 0)) { .Some(data) } else { Mac.release(data); .None }
+}
