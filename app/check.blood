@@ -926,7 +926,8 @@ priv fn check_again(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, o
     let failed: u64 = 0
     tidy_soon(mut a)
     rest(mut a, 1_500_000_000)
-    // Whether each editor leaves something, or only the first ones.
+    // Whether each editor leaves something, or only the first ones. The footprint is what counts. "In use"
+    // alone would prove little: macOS keeps decoded pictures and replaces old ones, so it can stay level.
     let .Some(p) = made_up(2560, 1664) else { return say(false, "picture in shared memory") }
     let png = Obj { raw: pack(p.surface, Spot { x: 0, y: 0, w: 2560, h: 1664 }, false, 0, 2) }
     drop_picture(p)
@@ -1015,12 +1016,16 @@ priv fn check_settings(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe
     rest(mut a, 1_000_000_000)
     let one = memory_now()
     stand_still(mut a, "after the settings")
-    for _i in 0..3 { failed += use_settings(mut a) }
+    // Ten times in all. What macOS loads for them comes with the first few, a leak would go on.
+    for _i in 1..6 { failed += use_settings(mut a) }
     rest(mut a, 1_000_000_000)
-    let four = memory_now()
-    if failed == 0 { let _ = say(true, "every switch, the format and a shortcut used twice in a row, four times over") }
-    failed += say(four <= one + 1_000_000, "${mb(before)} MB before the settings, ${mb(one)} MB after them, ${mb(four)} MB after three more times, at most 1 MB more")
-    failed + say(four <= MOST_AFTER_SETTINGS, "at most ${MOST_AFTER_SETTINGS / 1_000_000} MB once the settings were open")
+    let six = memory_now()
+    for _i in 6..10 { failed += use_settings(mut a) }
+    rest(mut a, 1_000_000_000)
+    let ten = memory_now()
+    if failed == 0 { let _ = say(true, "every switch, the format and a shortcut used twice in a row, ten times over") }
+    failed += say(ten <= six + 1_000_000, "${mb(before)} MB before the settings, ${mb(one)} MB after them, ${mb(six)} MB after six times, ${mb(ten)} MB after ten, at most 1 MB more than after six")
+    failed + say(ten <= MOST_AFTER_SETTINGS, "at most ${MOST_AFTER_SETTINGS / 1_000_000} MB once the settings were open")
 }
 
 /// Runs one step. An exception leaves it at once, and `app` empty.
