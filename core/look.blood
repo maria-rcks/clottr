@@ -90,27 +90,28 @@ pub const SET_AGAIN: u64 = 3
 pub const SET_TEXT: u64 = 4
 pub const SET_COLOR: u64 = 5
 pub const SET_MEASURE: u64 = 6
-pub const SET_COPY: u64 = 7
-pub const SET_PREVIEW: u64 = 8
-pub const SET_EDITOR: u64 = 9
-pub const SET_SAVE: u64 = 10
-pub const SET_FOLDER: u64 = 11
-pub const SET_NAME: u64 = 12
-pub const SET_FORMAT: u64 = 13
-pub const SET_HALF: u64 = 14
-pub const SET_SHADOW: u64 = 15
-pub const SET_NOTATION: u64 = 16
-pub const SET_BREAKS: u64 = 17
-pub const SET_KEEP: u64 = 18
+pub const SET_SCROLL: u64 = 7
+pub const SET_COPY: u64 = 8
+pub const SET_PREVIEW: u64 = 9
+pub const SET_EDITOR: u64 = 10
+pub const SET_SAVE: u64 = 11
+pub const SET_FOLDER: u64 = 12
+pub const SET_NAME: u64 = 13
+pub const SET_FORMAT: u64 = 14
+pub const SET_HALF: u64 = 15
+pub const SET_SHADOW: u64 = 16
+pub const SET_NOTATION: u64 = 17
+pub const SET_BREAKS: u64 = 18
+pub const SET_KEEP: u64 = 19
 /// Shown only while captures are kept.
-pub const SET_KEEP_NOTE: u64 = 19
-pub const SET_LOGIN: u64 = 20
+pub const SET_KEEP_NOTE: u64 = 20
+pub const SET_LOGIN: u64 = 21
 
 pub fn settings() -> Vec<Line> {
     let out: Vec<Line> = []
     let y: i64 = 20
-    let rows: [(str, Control, str, i64); 21] = [
-        ("Area", .Keys, "⇧⌘S", 0), ("Window", .Keys, "", 0), ("Screen", .Keys, "", 0), ("Same area", .Keys, "", 0), ("Read text", .Keys, "", 0), ("Color", .Keys, "", 0), ("Measure", .Keys, "", 0),
+    let rows: [(str, Control, str, i64); 22] = [
+        ("Area", .Keys, "⇧⌘S", 0), ("Window", .Keys, "", 0), ("Screen", .Keys, "", 0), ("Same area", .Keys, "", 0), ("Read text", .Keys, "", 0), ("Color", .Keys, "", 0), ("Measure", .Keys, "", 0), ("Scrolling", .Keys, "", 0),
         ("After capture", .Check, "Copy", 14), ("", .Check, "Show preview", 0), ("", .Check, "Open editor", 0), ("", .Check, "Save", 0),
         ("Folder", .Folder, "Pictures", 14), ("Name", .Text, DEFAULT_PATTERN, 0), ("Format", .Choice, "PNG", 0), ("", .Check, "Half size", 0),
         ("Windows", .Check, "With shadow", 14), ("Colors", .Choice, "HEX", 0), ("Text", .Check, "Line breaks", 0), ("Earlier", .Check, "Keep the last 10", 0), ("", .Note, "The originals still show what you blur.", -4), ("Login", .Check, "Open clottr", 0),

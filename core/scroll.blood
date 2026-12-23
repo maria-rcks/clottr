@@ -1,0 +1,176 @@
+/// A long picture out of many of the same area, while someone scrolls what is in it.
+///
+/// Every line is turned into a few numbers, one for each piece of its width. How far the picture moved is
+/// the distance at which most of these numbers meet again. Pieces that stayed where they were, like a
+/// header, don't vote.
+namespace core
+
+/// Pieces a line is cut into. A scroll bar or an animation spoils one or two and not the line.
+pub const PIECES: u64 = 8
+/// How many pieces are looked up in the picture before.
+const VOTES: u64 = 128
+
+/// One number for each piece of each line. Odd ones stand for pieces of a single color.
+pub fn lines_into(px: [u32], s: Shape, mut out: [u32]) {
+    for y in 0..s.h {
+        for k in 0..PIECES {
+            let from = y * s.row + s.w * k / PIECES
+            let to = y * s.row + s.w * (k + 1) / PIECES
+            let first = if from < to { px[from] & 0xff_ffff } else { 0 }
+            let sum: u64 = 2166136261
+            let same = true
+            for p in px[from..to] {
+                let c = p & 0xff_ffff
+                if c != first { same = false }
+                sum = ((sum ^ c.to_u64()) * 16777619) & 0xffff_ffff
+            }
+            sum = sum ^ (sum >> 15)
+            out[y * PIECES + k] = (sum & 0xffff_fffe | if same { 1 } else { 0 }).to_u32()
+        }
+    }
+}
+
+/// What to do with a picture. `Down` adds its last `n` lines at the end, `Up` its first `n` at the top.
+/// Both write over a header or footer that the picture before had there.
+@derive(Copy, Eq, Show)
+pub enum Step { Same, Inside, Down { n: i64 }, Up { n: i64 }, Lost }
+
+/// Places count lines from the top of the first picture. The long one goes from `low` to `high + h`.
+pub struct Scroll {
+    pub h: i64, pub at: i64, pub low: i64, pub high: i64
+    /// Lines at the top and bottom that don't move.
+    pub head: i64, pub foot: i64
+    /// Between which places the picture stood still. Beyond, it may only have bounced.
+    pub rest_low: i64, pub rest_high: i64
+    before: Vec<u32>
+}
+
+pub fn Scroll.new(lines: [u32]) -> Scroll {
+    Scroll { h: (lines.len() / PIECES).to_i64(), at: 0, low: 0, high: 0, head: 0, foot: 0, rest_low: 0, rest_high: 0, before: std.slice.to_vec(lines) }
+}
+
+pub fn Scroll.long(s: Scroll) -> i64 { s.high - s.low + s.h }
+
+priv fn is_plain(v: u32) -> bool { v & 1 == 1 }
+
+/// Takes in the next picture. A `Lost` one changes nothing, so scrolling back a little finds the way again.
+pub fn Scroll.next(mut s: Scroll, lines: [u32]) -> Step {
+    let h = s.h.to_u64()
+    let differs = false
+    let inked: u64 = 0
+    let moved: Vec<u64> = []
+    for i in 0..lines.len() {
+        if lines[i] != s.before[i] { differs = true }
+        if is_plain(lines[i]) { continue }
+        inked += 1
+        if lines[i] != s.before[i] { moved.push(i) }
+    }
+    let head = high(s.head, still(s.before, lines, h, false))
+    let foot = high(s.foot, still(s.before, lines, h, true))
+    let by: i64 = 0
+    if differs {
+        match distance_of(s.before, lines, moved, h, head, s.h - foot) {
+            .Some(d) => by = d
+            // Little has changed: something blinks or plays, but nothing was scrolled.
+            .None => if moved.len() * 4 >= inked { return .Lost }
+        }
+    }
+    if by == 0 {
+        s.rest_low = low(s.rest_low, s.at)
+        s.rest_high = high(s.rest_high, s.at)
+        let _ = std.slice.copy_from(mut s.before, lines)
+        return .Same
+    }
+    let at = s.at + by
+    let step: Step = if at > s.high { .Down(foot + at - s.high) } else if at < s.low { .Up(head + s.low - at) } else { .Inside }
+    // Between the header and the footer has to be all that is new, or something in between was missed.
+    if step is .Down { n } { if n > s.h - head { return .Lost } }
+    if step is .Up { n } { if n > s.h - foot { return .Lost } }
+    s.head = head
+    s.foot = foot
+    s.at = at
+    s.low = low(s.low, at)
+    s.high = high(s.high, at)
+    let _ = std.slice.copy_from(mut s.before, lines)
+    step
+}
+
+/// How many lines at one end stand still although the rest moved, at most a third. Only those up to the
+/// last one with something on it, because empty ones look still anyway.
+priv fn still(a: [u32], b: [u32], h: u64, from_end: bool) -> i64 {
+    let out: i64 = 0
+    for i in 0..h / 3 {
+        let y = if from_end { h - 1 - i } else { i }
+        let same: u64 = 0
+        let ink = false
+        for k in 0..PIECES { if a[y * PIECES + k] == b[y * PIECES + k] { same += 1; if !is_plain(b[y * PIECES + k]) { ink = true } } }
+        if same + 1 < PIECES { break }
+        if ink { out = i.to_i64() + 1 }
+    }
+    out
+}
+
+/// By how many lines what is in `b` has moved up since `a`, or nothing if they don't fit together.
+/// Between `from` and `to` lies what can move. Of several distances that fit equally well, as in a
+/// table, the shortest is taken.
+priv fn distance_of(a: [u32], b: [u32], moved: [u64], h: u64, from: i64, to: i64) -> Option<i64> {
+    if moved.len() == 0 { return .None }
+    let votes: Vec<u32> = Vec.filled(2 * h, 0)
+    let n = std.num.min<u64>(moved.len(), VOTES)
+    for i in 0..n {
+        let at = moved[i * moved.len() / n]
+        let y = at / PIECES
+        let k = at % PIECES
+        // A line that occurs once says more than one of many in a table.
+        let times: u32 = 0
+        for v in 0..h { if a[v * PIECES + k] == b[at] { times += 1 } }
+        if times == 0 { continue }
+        for v in 0..h { if a[v * PIECES + k] == b[at] { votes[v + h - y] += 4096 / times } }
+    }
+    votes[h] = 0
+    let best: Option<i64> = .None
+    let most: i64 = 0
+    for _i in 0u64..12 {
+        let top: u64 = 0
+        for j in 1..votes.len() { if votes[j] > votes[top] || votes[j] == votes[top] && far(j, h) < far(top, h) { top = j } }
+        if votes[top] == 0 { break }
+        votes[top] = 0
+        let d = top.to_i64() - h.to_i64()
+        let .Some(fits) = meeting(a, b, moved, d, from, to) else { continue }
+        let better = match best { .Some(o) => fits > most || fits == most && length_of(d) < length_of(o), .None => true }
+        if better { most = fits; best = .Some(d) }
+    }
+    best
+}
+priv fn length_of(d: i64) -> i64 { if d < 0 { -d } else { d } }
+priv fn far(j: u64, h: u64) -> u64 { if j < h { h - j } else { j - h } }
+
+/// How well the pieces meet at distance `d`, or nothing if that is too little to go by. A miss weighs
+/// three times as much as a hit: similar lines often fit halfway, the right ones nearly all.
+priv fn meeting(a: [u32], b: [u32], moved: [u64], d: i64, from: i64, to: i64) -> Option<i64> {
+    let met: i64 = 0
+    let all: i64 = 0
+    for i in moved {
+        let y = (i / PIECES).to_i64()
+        let v = y + d
+        // What was behind a header or footer can't be compared.
+        if v < from || v >= to || y < from || y >= to { continue }
+        all += 1
+        if a[v.to_u64() * PIECES + i % PIECES] == b[i] { met += 1 }
+    }
+    if met < 8 || met * 10 < all * 6 { .None } else { .Some(met - 3 * (all - met)) }
+}
+
+/// Lines of a single color at both ends of a long picture, at most `above` and `below`. That much of it
+/// only came into sight when the page bounced at its end.
+pub fn bounced(px: [u32], s: Shape, above: u64, below: u64) -> (u64, u64) {
+    let top: u64 = 0
+    while top < above && top + 1 < s.h && is_even(px[top * s.row..top * s.row + s.w]) { top += 1 }
+    let end: u64 = 0
+    while end < below && top + end + 1 < s.h && is_even(px[(s.h - 1 - end) * s.row..(s.h - 1 - end) * s.row + s.w]) { end += 1 }
+    (top, end)
+}
+priv fn is_even(line: [u32]) -> bool {
+    for p in line { if (p ^ line[0]) & 0xff_ffff != 0 { return false } }
+    true
+}

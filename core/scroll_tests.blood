@@ -1,0 +1,131 @@
+namespace core
+
+const W: u64 = 96
+const H: u64 = 240
+const TALL: i64 = 2400
+const HEAD: i64 = 24
+const FOOT: i64 = 18
+
+/// A page: text in lines of 12, blank stretches, and a table whose lines differ only in one column.
+priv fn page(x: u64, y: i64) -> u32 {
+    if y < 0 || y >= TALL { return 0xfff6_f6f4 }
+    let line = (y / 12).to_u64()
+    let in_line = (y % 12).to_u64()
+    if line % 40 > 33 || in_line > 7 { return 0xfff6_f6f4 }
+    let word = if line > 80 && line < 140 && x > 40 { 7 } else { line }
+    let seed = (word * 7919 + x / 3 * 104729 + in_line * 31) * 2654435761 % 4294967296
+    // Mixed twice, or lines far apart would look alike.
+    seed = (seed ^ (seed >> 15)) * 2246822519 % 4294967296
+    seed = (seed ^ (seed >> 13)) * 3266489917 % 4294967296
+    if seed >> 30 == 0 { 0xff10_1012 } else if seed >> 30 == 1 { 0xff70_7078 } else { 0xfff6_f6f4 }
+}
+priv fn strip_of(x: u64, y: u64, salt: u64) -> u32 { if (x * 13 + y * 7 + salt) % 9 < 3 { 0xff20_60c0 } else { 0xffe0_e4ea } }
+
+/// What is on screen when line `at` of the page is at the top.
+priv fn seen(at: i64, bars: bool, tick: u64) -> Vec<u32> {
+    let out: Vec<u32> = Vec.with_capacity(W * H)
+    for y in 0..H { for x in 0..W {
+        out.push(if bars && y.to_i64() < HEAD { strip_of(x, y, 1) } else if bars && y >= H - FOOT.to_u64() { strip_of(x, y, 2) }
+            // Something that never stops moving, in one corner.
+            else if tick > 0 && x >= 84 && y >= 100 && y < 130 { (0xff00_0000 | (x * y * tick * 97) % 16777216).to_u32() }
+            else { page(x, at + y.to_i64()) })
+    } }
+    out
+}
+priv fn lines(px: [u32]) -> Vec<u32> {
+    let out: Vec<u32> = Vec.filled(H * PIECES, 0)
+    lines_into(px, Shape { w: W, h: H, row: W }, mut out)
+    out
+}
+
+/// Scrolls along `path` and puts the long picture together as the app does. Also how often it was lost.
+priv fn scrolled(path: [i64], bars: bool, moving: bool) -> (Vec<u32>, Scroll, u64) {
+    let room: i64 = 6000
+    let all: Vec<u32> = Vec.filled((2 * room).to_u64() * W, 0)
+    let first = seen(path[0], bars, if moving { 1 } else { 0 })
+    let s = Scroll.new(lines(first))
+    for i in 0..first.len() { all[room.to_u64() * W + i] = first[i] }
+    let lost: u64 = 0
+    for i in 1..path.len() {
+        let px = seen(path[i], bars, if moving { i + 1 } else { 0 })
+        let (from, to): (i64, i64) = match s.next(lines(px)) {
+            .Down { n } => (s.h - n, s.h)
+            .Up { n } => (0i64, n)
+            .Lost => { lost += 1; (0i64, 0i64) }
+            _ => (0i64, 0i64)
+        }
+        // Wherever it isn't lost, it knows exactly where it is.
+        if to > from { assert (path[i - 1], path[i], s.at + path[0]) == (path[i - 1], path[i], path[i]) }
+        for y in from..to { for x in 0..W { all[(room + s.at + y).to_u64() * W + x] = px[y.to_u64() * W + x] } }
+    }
+    let a = (room + s.low).to_u64() * W
+    (std.slice.to_vec(all.view_of()[a..a + s.long().to_u64() * W]), s, lost)
+}
+
+/// The same made from the page itself, from line `from` on.
+priv fn wanted(from: i64, long: i64, bars: bool) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for y in 0..long { for x in 0..W {
+        out.push(if bars && y < HEAD { strip_of(x, y.to_u64(), 1) } else if bars && y >= long - FOOT { strip_of(x, (y - long + H.to_i64()).to_u64(), 2) } else { page(x, from + y) })
+    } }
+    out
+}
+
+test "a page comes together line by line, down and up, with a header and a footer only once" {
+    let path: Vec<i64> = [700, 700, 701, 712, 760, 850, 960, 960, 1100, 1240, 1300, 1290, 1200, 1050, 900, 800, 690, 560, 430, 300, 200, 90, 0, 0, 40]
+    for bars in [false, true] {
+        let (px, s, lost) = scrolled(path, bars, false)
+        assert lost == 0 && s.low == -700 && s.high == 600 && s.long() == 1540
+        assert px == wanted(0, 1540, bars)
+    }
+}
+
+test "any steps up to half of the picture work, wherever they lead" {
+    let seed: u64 = 5
+    for round in 0u64..12 {
+        let at: i64 = 1000
+        let path: Vec<i64> = [at]
+        let least = at
+        let most = at
+        for _i in 0u64..60 {
+            seed = (seed * 1664525 + 1013904223) % 4294967296
+            at = std.num.clamp<i64>(at + (seed >> 8).to_i64() % 201 - if round % 2 == 0 { 70 } else { 120 }, 0, TALL - H.to_i64())
+            path.push(at)
+            least = low(least, at)
+            most = high(most, at)
+        }
+        let (px, s, lost) = scrolled(path, round % 3 == 0, false)
+        assert lost == 0 && s.long() == most - least + H.to_i64()
+        assert px == wanted(least, s.long(), round % 3 == 0)
+    }
+}
+
+test "something that plays beside the text doesn't count as scrolling and doesn't disturb it" {
+    let (_px, s, lost) = scrolled([500, 500, 500, 540, 600, 600, 690, 780], false, true)
+    assert lost == 0 && s.at == 280 && s.high == 280 && s.low == 0
+}
+
+test "too fast is noticed, and going back finds the way again" {
+    let (px, s, lost) = scrolled([100, 150, 900, 900, 160, 240, 300], false, false)
+    assert lost == 2 && s.long() == 440 && px == wanted(100, 440, false)
+}
+
+test "what only bounced into sight is taken off, but no blank part of the page" {
+    // Beyond the end of the page is its background.
+    let end = TALL - H.to_i64()
+    let (px, s, lost) = scrolled([end - 100, end, end + 60, end + 90, end + 40, end, end], false, false)
+    assert lost == 0 && s.high == 190 && s.rest_high == 100
+    let (above, below) = bounced(px, Shape { w: W, h: s.long().to_u64(), row: W }, (s.rest_low - s.low).to_u64(), (s.high - s.rest_high).to_u64())
+    assert above == 0 && below == 90
+    assert std.slice.to_vec(px.view_of()[0..(s.long() - 90).to_u64() * W]) == wanted(end - 100, s.long() - 90, false)
+    // Scrolling back at once without a rest at the end must not cost any text.
+    let (px, s, _lost) = scrolled([500, 600, 700, 640, 560, 500, 500], false, false)
+    let (_a, below) = bounced(px, Shape { w: W, h: s.long().to_u64(), row: W }, 0, (s.high - s.rest_high).to_u64())
+    assert below < 80 && s.long().to_u64() - below >= 360
+}
+
+test "an empty page is neither lost nor scrolled" {
+    let px: Vec<u32> = Vec.filled(W * H, 0xffff_ffff)
+    let s = Scroll.new(lines(px))
+    assert s.next(lines(px)) == .Same && s.long() == H.to_i64()
+}
