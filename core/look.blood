@@ -1,0 +1,108 @@
+/// Where things are in clottr's windows, in points from the upper left corner. The app and the drawings
+/// for Linux both read it.
+namespace core
+
+pub const ACCENT: u32 = 0xE51732
+pub const GROUND: u32 = 0x1C1C1E
+pub const INK: u32 = 0xF2F2F4
+/// Out of 100: how dark the frozen screen gets around the selection.
+pub const DIM: u64 = 42
+
+pub const LENS: i64 = 120
+/// Screen pixels across the lens. Odd, so that one is in the middle.
+pub const LENS_PIXELS: i64 = 15
+pub const TAG_H: i64 = 22
+
+/// `412 × 230`, in pixels of the picture.
+pub fn size_text(w: i64, h: i64) -> str { "$w × $h" }
+
+/// Room for a text in the tag's 12 pt digits, which are all equally wide.
+pub fn tag_width(text: str) -> i64 {
+    let n: i64 = 0
+    for c in text.chars() { n += if c == 32 { 4 } else { 8 } }
+    n + 16
+}
+
+/// What the lens shows, in parts of the whole picture: x, y, width, height from 0 to 1.
+pub fn lens_part(p: Point, s: Shape) -> (f64, f64, f64, f64) {
+    let w = s.w.to_f64()
+    let h = s.h.to_f64()
+    let n = LENS_PIXELS.to_f64()
+    ((p.x.to_f64() - (n - 1.0) / 2.0) / w, (p.y.to_f64() - (n - 1.0) / 2.0) / h, n / w, n / h)
+}
+
+/// The preview in the lower right corner after a capture.
+@derive(Copy, Eq, Show)
+pub struct Preview { pub panel: Area, pub picture: Area }
+
+pub const PREVIEW_W: i64 = 220
+pub const PREVIEW_BUTTON: i64 = 28
+
+/// The picture is fitted into the panel and never enlarged. `w` and `h` are its size in points.
+pub fn preview(w: i64, h: i64, screen: Area) -> Preview {
+    let most_h: i64 = 160
+    let wide = PREVIEW_W - 12
+    let pw = low(w, wide)
+    let ph = high(1, h * pw / high(1, w))
+    if ph > most_h - 12 { ph = most_h - 12; pw = high(1, w * ph / high(1, h)) }
+    let high_enough = high(ph + 12, 72)
+    let panel = Area { x: screen.right() - PREVIEW_W - 20, y: screen.bottom() - high_enough - 20, w: PREVIEW_W, h: high_enough }
+    Preview { panel, picture: Area { x: (PREVIEW_W - pw) / 2, y: (high_enough - ph) / 2, w: pw, h: ph } }
+}
+
+/// The preview's buttons, side by side in the middle: save, show in Finder, close.
+pub fn preview_button(p: Preview, i: i64) -> Area {
+    let gap: i64 = 10
+    let all = 3 * PREVIEW_BUTTON + 2 * gap
+    Area { x: (p.panel.w - all) / 2 + i * (PREVIEW_BUTTON + gap), y: (p.panel.h - PREVIEW_BUTTON) / 2, w: PREVIEW_BUTTON, h: PREVIEW_BUTTON }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Control { Keys, Check, Folder, Text, Choice }
+
+/// One line of the settings. `label` stands left of the control, `text` in it.
+@derive(Eq, Show)
+pub struct Line { pub label: str, pub control: Control, pub text: str, pub box: Area }
+
+pub const SETTINGS_W: i64 = 400
+pub const LABEL_W: i64 = 116
+
+/// The order of `settings()`, which is also each control's number.
+pub const SET_AREA: u64 = 0
+pub const SET_WINDOW: u64 = 1
+pub const SET_SCREEN: u64 = 2
+pub const SET_AGAIN: u64 = 3
+pub const SET_COPY: u64 = 4
+pub const SET_PREVIEW: u64 = 5
+pub const SET_SAVE: u64 = 6
+pub const SET_FOLDER: u64 = 7
+pub const SET_NAME: u64 = 8
+pub const SET_FORMAT: u64 = 9
+pub const SET_HALF: u64 = 10
+pub const SET_SHADOW: u64 = 11
+pub const SET_LOGIN: u64 = 12
+
+pub fn settings() -> Vec<Line> {
+    let out: Vec<Line> = []
+    let y: i64 = 20
+    let rows: [(str, Control, str, i64); 13] = [
+        ("Area", .Keys, "⇧⌘S", 0), ("Window", .Keys, "⇧⌘2", 0), ("Screen", .Keys, "⇧⌘1", 0), ("Same area", .Keys, "", 0),
+        ("After capture", .Check, "Copy", 14), ("", .Check, "Show preview", 0), ("", .Check, "Save", 0),
+        ("Folder", .Folder, "Desktop", 14), ("Name", .Text, DEFAULT_PATTERN, 0), ("Format", .Choice, "PNG", 0), ("", .Check, "Half size", 0),
+        ("Windows", .Check, "With shadow", 14), ("Login", .Check, "Open clottr", 0),
+    ]
+    for (label, control, text, gap) in rows {
+        y += gap
+        let h: i64 = if control is .Check { 20 } else { 26 }
+        let w: i64 = match control { .Keys => 110, .Choice => 110, _ => SETTINGS_W - LABEL_W - 52 }
+        out.push(Line { label: label.clone(), control, text: text.clone(), box: Area { x: LABEL_W + 32, y, w, h } })
+        y += h + 6
+    }
+    out
+}
+
+pub fn settings_height() -> i64 {
+    let last: i64 = 0
+    for line in settings() { last = line.box.bottom() }
+    last + 20
+}

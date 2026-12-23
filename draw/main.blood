@@ -1,6 +1,6 @@
 namespace draw
 
-/// A whole Retina screen with windows and text-like marks, for measuring.
+/// A whole Retina screen with a window and text-like marks, for measuring and as a background.
 @overflow(wrap)
 priv fn screen(w: u64, h: u64) -> Vec<u32> {
     let px: Vec<u32> = Vec.with_capacity(w * h)
@@ -10,15 +10,128 @@ priv fn screen(w: u64, h: u64) -> Vec<u32> {
         if x > 300 && x < 2100 && y > 200 && y < 1400 {
             let cell = (x / 14) * 7919 + (y / 34) * 104729
             seed = cell.to_u32() * 2654435761
-            let ink = y % 34 > 8 && y % 34 < 28 && ((seed >> ((x % 14) / 2 + (y % 34) / 5).to_u32()) & 1) == 1
-            v = if ink { 0xd4d4d4 } else { 0x1e1e1e }
+            let ink = y % 34 > 8 && y % 34 < 28 && x % 14 < 12 && ((seed >> ((x % 14) / 2 + (y % 34) / 5).to_u32()) & 1) == 1
+            v = if y < 256 { 0x2a2a2c } else if ink && x > 330 && x < 2060 { 0xb8b8bc } else { 0x17171a }
         }
+        if x > 900 && x < 1500 && y > 600 && y < 960 { v = if y < 940 && x > 920 && x < 1480 && y > 620 { ((x - 900) / 4 << 16 | 40 << 8 | (y - 600) / 3).to_u32() } else { 0xf2f2f4 } }
         px.push(v | 0xff00_0000)
     } }
     px
 }
 
+priv fn hex(c: u32) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_byte('#')
+    for i in 0u32..6 { out.push_byte(b"0123456789ABCDEF"[((c >> (20 - 4 * i)) & 15).to_u64()]) }
+    std.text.from_utf8_lossy(out)
+}
+
+priv fn rect(a: core.Area, fill: str, radius: i64, more: str) -> str {
+    "<rect x='${a.x}' y='${a.y}' width='${a.w}' height='${a.h}' rx='$radius' fill='$fill' $more/>"
+}
+
+priv fn text(x: i64, y: i64, size: i64, fill: str, anchor: str, s: str) -> str {
+    "<text x='$x' y='$y' font-family='Inter' font-size='$size' fill='$fill' text-anchor='$anchor'>$s</text>"
+}
+
+priv fn page(w: i64, h: i64, body: str) -> str {
+    "<svg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' width='${w * 2}' height='${h * 2}' viewBox='0 0 $w $h'>$body</svg>"
+}
+
+/// The frozen screen while an area is dragged, with lens and size.
+priv fn overlay() -> str {
+    let all = core.Area { x: 0, y: 0, w: 1280, h: 832 }
+    // Dragging counts pixels, two to a point.
+    let to = core.Point { x: 1499, y: 959 }
+    let d = core.dragged(core.Point { x: 900, y: 600 }, to, false, core.Area { x: 0, y: 0, w: 2560, h: 1664 })
+    let a = core.Area { x: d.x / 2, y: d.y / 2, w: d.w / 2, h: d.h / 2 }
+    let ground = hex(core.GROUND)
+    let accent = hex(core.ACCENT)
+    let dim = "fill-opacity='0.${core.DIM}'"
+    let out = "<image href='screen.png' width='1280' height='832'/>"
+    out.push(rect(core.Area { x: 0, y: 0, w: 1280, h: a.y }, "#000", 0, dim))
+    out.push(rect(core.Area { x: 0, y: a.bottom(), w: 1280, h: 832 - a.bottom() }, "#000", 0, dim))
+    out.push(rect(core.Area { x: 0, y: a.y, w: a.x, h: a.h }, "#000", 0, dim))
+    out.push(rect(core.Area { x: a.right(), y: a.y, w: 1280 - a.right(), h: a.h }, "#000", 0, dim))
+    out.push("<rect x='${a.x}' y='${a.y}' width='${a.w}' height='${a.h}' fill='none' stroke='$accent' stroke-width='1'/>")
+    let label = core.size_text(d.w, d.h)
+    let t = core.tag_place(a, core.tag_width(label), core.TAG_H, 8, all)
+    out.push(rect(t, ground, 6, "fill-opacity='0.92'"))
+    out.push(text(t.x + t.w / 2, t.y + 15, 12, hex(core.INK), "middle", label))
+    let l = core.beside(core.Point { x: to.x / 2, y: to.y / 2 }, core.LENS, core.LENS, 24, all)
+    let half = (core.LENS_PIXELS - 1) / 2
+    out.push("<svg x='${l.x}' y='${l.y}' width='${l.w}' height='${l.h}' viewBox='${to.x - half} ${to.y - half} ${core.LENS_PIXELS} ${core.LENS_PIXELS}'><image href='screen.png' width='2560' height='1664' style='image-rendering:optimizeSpeed'/></svg>")
+    let cell = core.LENS / core.LENS_PIXELS
+    out.push("<rect x='${l.x + half * cell}' y='${l.y + half * cell}' width='$cell' height='$cell' fill='none' stroke='$accent' stroke-width='1.5'/>")
+    out.push("<rect x='${l.x}' y='${l.y}' width='${l.w}' height='${l.h}' rx='10' fill='none' stroke='$ground' stroke-width='3'/>")
+    page(1280, 832, out)
+}
+
+priv fn preview(hover: bool) -> str {
+    let all = core.Area { x: 0, y: 0, w: 1280, h: 832 }
+    let p = core.preview(300, 180, all)
+    let out = "<image href='screen.png' width='1280' height='832'/><g transform='translate(${p.panel.x} ${p.panel.y})'>"
+    out.push(rect(core.Area { x: 0, y: 0, w: p.panel.w, h: p.panel.h }, hex(core.GROUND), 12, "stroke='#fff' stroke-opacity='0.12' stroke-width='0.5'"))
+    out.push("<svg x='${p.picture.x}' y='${p.picture.y}' width='${p.picture.w}' height='${p.picture.h}' viewBox='900 600 600 360' preserveAspectRatio='none' overflow='hidden'><image href='screen.png' width='2560' height='1664'/></svg>")
+    if hover {
+        out.push(rect(core.Area { x: 0, y: 0, w: p.panel.w, h: p.panel.h }, "#000", 12, "fill-opacity='0.45'"))
+        // Plain signs in place of SF Symbols, which only a Mac may draw.
+        let signs = ["M9,12 L14,17 L19,12 M14,17 L14,7 M8,21 L20,21", "M7,9 h5 l2,2 h7 v9 h-14 z", "M9,9 L19,19 M19,9 L9,19"]
+        for i in 0u64..3 {
+            let b = core.preview_button(p, i.to_i64())
+            out.push(rect(b, hex(core.GROUND), 14, "fill-opacity='0.95'"))
+            out.push("<path transform='translate(${b.x} ${b.y})' d='${signs[i]}' fill='none' stroke='${hex(core.INK)}' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/>")
+        }
+    }
+    out.push("</g>")
+    // Only the corner, twice as large.
+    "<svg xmlns='http://www.w3.org/2000/svg' width='960' height='624' viewBox='960 624 320 208'>$out</svg>"
+}
+
+priv fn settings() -> str {
+    let w = core.SETTINGS_W
+    let h = core.settings_height()
+    let top: i64 = 28
+    let ink = hex(core.INK)
+    let out = rect(core.Area { x: 0, y: 0, w, h: h + top }, "#1E1E20", 10, "")
+    for (x, c) in [(18i64, "#FF5F57"), (38, "#3a3a3d"), (58, "#3a3a3d")] { out.push("<circle cx='$x' cy='14' r='6' fill='$c'/>") }
+    out.push(text(w / 2, 18, 13, ink, "middle", "clottr"))
+    out.push("<g transform='translate(0 $top)'>")
+    let i: u64 = 0
+    for line in core.settings() {
+        let b = line.box
+        let base = b.y + b.h / 2 + 4
+        if !line.label.is_empty() { out.push(text(core.LABEL_W + 20, base, 13, ink, "end", line.label)) }
+        match line.control {
+            .Check => {
+                let on = i == core.SET_COPY || i == core.SET_PREVIEW || i == core.SET_SHADOW
+                out.push(rect(core.Area { x: b.x, y: b.y + 3, w: 14, h: 14 }, if on { hex(core.ACCENT) } else { "#3a3a3d" }, 4, ""))
+                if on { out.push("<path d='M${b.x + 3},${b.y + 10} l3,3 l5,-6' fill='none' stroke='#fff' stroke-width='1.7' stroke-linecap='round'/>") }
+                out.push(text(b.x + 21, base, 13, ink, "start", line.text))
+            }
+            .Text => {
+                out.push(rect(b, "#2a2a2d", 5, "stroke='#fff' stroke-opacity='0.12'"))
+                out.push(text(b.x + 8, base, 13, ink, "start", line.text))
+            }
+            .Choice => {
+                out.push(rect(b, "#3a3a3d", 6, ""))
+                out.push(text(b.x + 10, base, 13, ink, "start", line.text))
+                out.push("<path d='M${b.right() - 18},${b.y + 11} l4,-4 l4,4 m0,4 l-4,4 l-4,-4' fill='none' stroke='$ink' stroke-width='1.3'/>")
+            }
+            _ => {
+                out.push(rect(b, "#3a3a3d", 6, ""))
+                out.push(text(b.x + b.w / 2, base, 13, ink, "middle", if line.text.is_empty() { "None" } else { line.text.clone() }))
+            }
+        }
+        i += 1
+    }
+    out.push("</g>")
+    page(w, h + top, out)
+}
+
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let args = std.os.args()
+    let dir = if args.len() > 0 { args[0].clone() } else { "." }
     let s = core.Shape { w: 2560, h: 1664, row: 2560 }
     let px = screen(s.w, s.h)
     provide { std.tasks.PoolTasks } {
@@ -29,10 +142,14 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { std
             let file = core.png(px, s, s.area(), false, 2)
             times.push(std.perf.now_ns() - from)
             size = file.len()
-            if i == 0 { std.sys.Fs.write("/tmp/screen.png", file)? }
+            if i == 0 { std.sys.Fs.write("$dir/screen.png", file)? }
         }
         times.sort()
         std.sys.Stdio.eprintln("whole screen as PNG: ${size / 1000} kB, middle ${times[7] / 1000} us, best ${times[0] / 1000} us, on ${std.tasks.Tasks.width()} threads")
     }
+    std.sys.write_text("$dir/area.svg", overlay())?
+    std.sys.write_text("$dir/preview.svg", preview(false))?
+    std.sys.write_text("$dir/preview-hover.svg", preview(true))?
+    std.sys.write_text("$dir/settings.svg", settings())?
     0
 }

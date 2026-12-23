@@ -1,0 +1,30 @@
+namespace core
+
+test "the preview keeps the picture's shape and stays on the screen" {
+    let screen = Area { x: 0, y: 0, w: 1280, h: 800 }
+    for (w, h) in [(1280i64, 832i64), (30, 400), (900, 12), (1, 1), (100, 60)] {
+        let p = preview(w, h, screen)
+        assert p.panel.within(screen) == p.panel
+        assert p.picture.w <= w && p.picture.w > 0 && p.picture.h > 0
+        assert Area { x: 0, y: 0, w: p.panel.w, h: p.panel.h }.within(p.panel).w >= 0
+        assert p.picture.right() <= p.panel.w && p.picture.bottom() <= p.panel.h
+        assert preview_button(p, 0).x >= 0 && preview_button(p, 2).right() <= p.panel.w
+    }
+}
+
+test "settings lines stay apart and inside the window" {
+    let lines = settings()
+    assert lines.len() == SET_LOGIN + 1
+    let end: i64 = 0
+    for line in lines {
+        assert line.box.y >= end && line.box.right() <= SETTINGS_W - 16
+        end = line.box.bottom()
+    }
+    assert settings_height() == end + 20
+}
+
+test "the lens has the pixel under the pointer in its middle" {
+    let (x, y, w, h) = lens_part(Point { x: 100, y: 50 }, Shape { w: 1000, h: 500, row: 1000 })
+    assert (x + w / 2.0) * 1000.0 > 100.4 && (x + w / 2.0) * 1000.0 < 100.6
+    assert (y + h / 2.0) * 500.0 > 50.4 && (y + h / 2.0) * 500.0 < 50.6
+}
