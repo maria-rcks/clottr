@@ -1,0 +1,40 @@
+/// Lines that marks can snap to: the edges and middles of the picture and of other marks.
+namespace core
+
+pub struct Lines { pub xs: Vec<f32>, pub ys: Vec<f32> }
+
+/// All lines but those of mark `skip`.
+pub fn Edit.lines(e: Edit, skip: Option<u64>) -> Lines {
+    let c = e.now.crop
+    let l = Lines {
+        xs: [c.x.to_f32(), c.x.to_f32() + c.w.to_f32() / 2.0, c.right().to_f32()],
+        ys: [c.y.to_f32(), c.y.to_f32() + c.h.to_f32() / 2.0, c.bottom().to_f32()],
+    }
+    for i in 0..e.now.marks.len() {
+        let m = e.now.marks[i]
+        // A freehand path has no edge that anyone would line up with.
+        if skip == .Some(i) || m.kind is .Pen | .Marker { continue }
+        l.xs.push(m.a.x)
+        l.ys.push(m.a.y)
+        if m.kind is .Step { continue }
+        l.xs.push(m.b.x)
+        l.xs.push((m.a.x + m.b.x) / 2.0)
+        l.ys.push(m.b.y)
+        l.ys.push((m.a.y + m.b.y) / 2.0)
+    }
+    l
+}
+
+/// How far `places` have to move together until one of them lies on a line at most `reach` away, and on
+/// which line. The shortest way wins. Without one near enough, nothing moves.
+pub fn pulled_to(lines: [f32], places: [f32], reach: f32) -> (f32, Option<f32>) {
+    let best: f32 = 0.0
+    let most = reach
+    let on: Option<f32> = .None
+    for l in lines { for p in places {
+        let d = l - p
+        let far = if d < 0.0 { -d } else { d }
+        if far < most || (far == most && on is .None) { most = far; best = d; on = .Some(l) }
+    } }
+    (best, on)
+}

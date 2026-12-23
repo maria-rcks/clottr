@@ -115,6 +115,12 @@ test "a backdrop adds its space on all sides and rounds the corners" {
     assert f.shape == Shape { w: 200, h: 160, row: 200 }
     assert at(f, 100, 80) == 0xffffff && at(f, 100, 40) == 0xffffff
     assert at(f, 40, 40) != 0xffffff && at(f, 0, 0) == 0x101010
+    // Nothing on a ground is see-through, not even by the one step that rounding takes at round corners.
+    for (from, to) in [(0x2C2C30u32, 0x141416u32), (0xE51732, 0x5A0A1C), (0x0A84FF, 0x30D158)] {
+        let c = plain(120, 80, 0xff0d_0e18)
+        c.edit.now.backdrop = .Some(Backdrop { pad: 64, radius: 20.0, from, to })
+        for p in c.finished().px { assert p >> 24 == 255 }
+    }
 }
 
 test "skipping blocks changes no pixel" {
@@ -185,4 +191,18 @@ test "the soft edge of a blur lies outside what is hidden" {
     let one = at(f, 71, 50) & 255
     let two = at(f, 70, 50) & 255
     assert two < one && one < 255 && at(f, 73, 50) == 0xffffff
+}
+
+test "marks line up with each other and with the picture" {
+    let e = plain(400, 300, 0xffff_ffff)
+    e.edit.now.marks.push(drawn(.Box, pt(50.0, 40.0), pt(150.0, 100.0), 4.0))
+    e.edit.now.marks.push(drawn(.Pen, pt(77.0, 77.0), pt(77.0, 77.0), 4.0))
+    e.edit.now.marks.push(drawn(.Box, pt(203.0, 42.0), pt(303.0, 102.0), 4.0))
+    let l = e.edit.lines(.Some(2))
+    assert l.xs.contains(200.0) && l.xs.contains(400.0) && l.xs.contains(100.0) && l.ys.contains(70.0) && !l.xs.contains(77.0) && !l.xs.contains(203.0)
+    // The left edge goes to the middle of the picture, the top to the top of the other box.
+    assert pulled_to(l.xs, [203.0, 253.0, 303.0], 5.0) == (-3.0, .Some(200.0))
+    assert pulled_to(l.ys, [42.0, 72.0, 102.0], 5.0) == (-2.0, .Some(40.0))
+    assert pulled_to(l.xs, [215.0], 5.0) == (0.0, .None)
+    assert pulled_to([], [1.0], 5.0) == (0.0, .None)
 }

@@ -122,7 +122,8 @@ pub fn on_ground_into(px: [u32], s: Shape, b: Backdrop, mut room: [u32], mut out
         }
         let dark = soft_at(f, room, x, y) * 45 / 100
         // Cut to the round corner first, then laid on the ground.
-        out[y * to.w + x] = over(mix(ground, 0, dark), blend(0, p, c))
+        // The ground is opaque, so what lies on it is as well. Rounding would lose a step.
+        out[y * to.w + x] = 0xff00_0000 | over(mix(ground, 0, dark), blend(0, p, c))
     } }
 }
 

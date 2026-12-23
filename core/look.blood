@@ -159,6 +159,9 @@ pub const COLORS: [u32; 6] = [ACCENT, 0xFF9F0A, 0xFFD60A, 0x30D158, 0x0A84FF, 0x
 /// Thickness of lines, in points of the picture.
 pub const SIZES: [i64; 3] = [2, 4, 8]
 
+/// Points on screen within which a mark snaps to a line.
+pub const SNAP: f64 = 5.0
+
 pub const BAR_H: i64 = 44
 pub const BAR_ITEM: i64 = 30
 pub const DOT: i64 = 18
