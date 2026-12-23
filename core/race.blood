@@ -1,0 +1,44 @@
+/// Who may answer when text is read. Three processes look at the same picture: one reads carefully, one
+/// fast, and one looks for QR codes. The careful one is the best, but on some Macs it never answers.
+namespace core
+
+@derive(Copy, Eq, Show)
+pub enum Reader { Careful, Fast, Codes }
+
+/// What has come from a reader so far. `Gone` ended without an answer or was never started.
+@derive(Copy, Eq, Show)
+pub enum Said { Waiting, Gone, Text { empty: bool } }
+
+@derive(Copy, Eq, Show)
+pub struct Race { pub begun: u64, pub careful: Said, pub fast: Said, pub codes: Said }
+
+@derive(Copy, Eq, Show)
+pub enum Verdict { Wait { until: u64 }, Take { reader: Reader }, NoText, Silent }
+
+/// How long the careful one has, and how long anyone has.
+pub const CAREFUL_NS: u64 = 1_500_000_000
+pub const READING_NS: u64 = 5_000_000_000
+
+priv fn has(s: Said) -> bool { s == Said.Text(false) }
+
+/// What to do at `now`. A code wins over text, because whoever frames one wants its content. Careful
+/// text wins over fast text if it comes in time.
+pub fn Race.verdict(r: Race, now: u64) -> Verdict {
+    let grace = r.begun + CAREFUL_NS
+    let end = r.begun + READING_NS
+    if has(r.codes) { return .Take(.Codes) }
+    // As long as a code may still turn up, text waits, but not longer than for the careful one.
+    let early = now < grace
+    let code_open = r.codes == .Waiting && early
+    if has(r.careful) { return if code_open { .Wait(grace) } else { .Take(.Careful) } }
+    if r.careful == .Waiting && early { return .Wait(grace) }
+    if has(r.fast) { return if code_open { .Wait(grace) } else { .Take(.Fast) } }
+    if r.fast == .Waiting && now < end { return .Wait(end) }
+    // The fast one saw nothing or is gone. Only if it is gone, the careful one is worth more waiting.
+    if r.fast == .Gone && r.careful == .Waiting && now < end { return .Wait(end) }
+    if code_open { return .Wait(grace) }
+    if r.fast == Said.Text(true) || r.careful == Said.Text(true) || r.codes == Said.Text(true) { .NoText } else { .Silent }
+}
+
+/// Whether the careful one, if it was `started`, showed that it isn't worth waiting for today.
+pub fn Race.careful_failed(r: Race, started: bool, now: u64) -> bool { started && (r.careful == .Gone || r.careful == .Waiting && now >= r.begun + CAREFUL_NS) }

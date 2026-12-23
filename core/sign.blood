@@ -5,9 +5,9 @@ namespace core
 /// A path as straight pieces. Each part starts at one of `starts`.
 priv struct Outline { points: Vec<Pt>, starts: Vec<u64> }
 
-priv struct Reader { text: str, at: u64 }
+priv struct PathText { text: str, at: u64 }
 
-priv fn Reader.number(mut r: Reader) -> f32 {
+priv fn PathText.number(mut r: PathText) -> f32 {
     let t: [u8] = r.text
     while r.at < t.len() && (t[r.at] == ' ' || t[r.at] == ',') { r.at += 1 }
     let sign: f32 = 1.0
@@ -27,7 +27,7 @@ priv fn Reader.number(mut r: Reader) -> f32 {
 /// Understands M, L, H, V, C and Z, small letters counting from the last point.
 priv fn outline(path: str) -> Outline {
     let o = Outline { points: [], starts: [] }
-    let r = Reader { text: path.clone(), at: 0 }
+    let r = PathText { text: path.clone(), at: 0 }
     let p = Pt { x: 0.0, y: 0.0 }
     let first = p
     let command: u8 = 'M'

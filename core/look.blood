@@ -72,8 +72,8 @@ pub fn preview_button(p: Preview, i: i64) -> Area {
 @derive(Copy, Eq, Show)
 pub enum Control { Keys, Check, Folder, Text, Choice, Hidden, Note }
 
-/// Whether clottr offers to read text. Off until it works on every Mac it was tried on.
-pub const READS: bool = false
+/// Whether clottr offers to read text.
+pub const READS: bool = true
 
 /// One line of the settings. `label` stands left of the control, `text` in it.
 @derive(Eq, Show)

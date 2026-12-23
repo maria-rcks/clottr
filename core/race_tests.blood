@@ -1,0 +1,47 @@
+namespace core
+
+const S: u64 = 1_000_000_000
+const FULL: Said = Said.Text { empty: false }
+const NONE: Said = Said.Text { empty: true }
+priv fn race(careful: Said, fast: Said, codes: Said) -> Race { Race { begun: 10 * S, careful, fast, codes } }
+
+test "careful text wins if it comes in time, fast text otherwise" {
+    assert race(FULL, FULL, NONE).verdict(10 * S + 1) == .Take(.Careful)
+    assert race(.Waiting, FULL, NONE).verdict(11 * S) == .Wait(10 * S + CAREFUL_NS)
+    assert race(.Waiting, FULL, NONE).verdict(10 * S + CAREFUL_NS) == .Take(.Fast)
+    // Not started, or ended with an error: nobody waits for it.
+    assert race(.Gone, FULL, NONE).verdict(10 * S + 1) == .Take(.Fast)
+    assert race(NONE, FULL, NONE).verdict(10 * S + 1) == .Take(.Fast)
+}
+
+test "a code wins at once, and one that hangs holds nobody up for long" {
+    assert race(FULL, FULL, FULL).verdict(10 * S) == .Take(.Codes)
+    assert race(FULL, FULL, .Waiting).verdict(11 * S) == .Wait(10 * S + CAREFUL_NS)
+    assert race(FULL, FULL, .Waiting).verdict(10 * S + CAREFUL_NS) == .Take(.Careful)
+}
+
+test "nobody found text is something else than nobody answered" {
+    assert race(NONE, NONE, NONE).verdict(10 * S) == .NoText && race(.Waiting, NONE, NONE).verdict(12 * S) == .NoText
+    assert race(.Gone, .Gone, .Gone).verdict(10 * S) == .Silent && race(.Waiting, .Waiting, .Waiting).verdict(15 * S) == .Silent
+    assert race(.Waiting, .Gone, NONE).verdict(12 * S) == .Wait(15 * S)
+}
+
+test "every race ends after five seconds, and waiting always has an end ahead" {
+    let all = [Said.Waiting, .Gone, NONE, FULL]
+    for a in all { for b in all { for c in all {
+        let r = race(a, b, c)
+        let now = 10 * S
+        let turns: u64 = 0
+        while r.verdict(now) is .Wait { until } {
+            assert until > now && until <= 15 * S && turns < 3
+            now = until
+            turns += 1
+        }
+    } } }
+}
+
+test "a careful reader that fails once is left alone, one that wasn't asked isn't blamed" {
+    assert race(.Waiting, FULL, NONE).careful_failed(true, 12 * S) && !race(.Waiting, FULL, NONE).careful_failed(true, 11 * S)
+    assert race(.Gone, FULL, NONE).careful_failed(true, 10 * S) && !race(.Gone, FULL, NONE).careful_failed(false, 12 * S)
+    assert !race(FULL, FULL, NONE).careful_failed(true, 12 * S)
+}
