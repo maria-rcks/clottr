@@ -4,31 +4,62 @@
 /// read, and what that took ends with it. The app that waits in the menu bar never loads Vision.
 namespace clottr
 
-/// Reads the picture at `path`. QR codes win over text, because whoever frames one wants its content.
-pub fn read_picture(path: str, breaks: bool) -> str needs { Mac, std.Unsafe } {
-    if Mac.load(c"/System/Library/Frameworks/Vision.framework/Vision", 1) == 0 { return "" }
-    let .Some(data) = Mac.data_file(Mac.data_class(), ns(path)) else { return "" }
-    let .Some(source) = Mac.picture_source(data, 0) else { return "" }
-    let .Some(image) = Mac.whole_picture(source, 0, 0) else { return "" }
-    let text = Mac.new(Mac.class_named(c"VNRecognizeTextRequest"))
-    Mac.set_care(text, 0)
-    Mac.set_correct(text, true)
-    Mac.set_any_language(text, true)
+/// Tells on stderr what the reading process does, if someone wants to know.
+priv fn step(say: bool, from: u64, text: str) needs { std.sys.Stdio } { if say { std.sys.Stdio.eprintln("${(std.perf.now_ns() - from) / 1_000_000} ms  $text") } }
+
+@repr(C) @derive(Copy)
+priv struct Wanted { path: Obj, breaks: u64, say: u64 }
+
+/// What `--read` does: reads the picture at `path`, prints the text and ends. The work happens on another
+/// thread, because parts of macOS wait for the main one.
+pub fn read_and_end(path: str, breaks: bool, say: bool) needs { Mac, std.Unsafe } {
+    let slot = Mac.calloc(1, std.mem.size_of<Wanted>())
+    std.ffi.MutPtr.from_raw<Wanted>(slot).write(Wanted { path: Mac.retain(ns(path)), breaks: if breaks { 1 } else { 0 }, say: if say { 1 } else { 0 } })
+    Mac.run_on(Mac.work_queue(25, 0), slot, Mac.on_read())
+    Mac.run_loop()
+}
+
+@c_fn("clottr_read")
+pub fn read_aside(slot: u64) {
+    provide { std.sys.Host, std.Unsafe, Mac } {
+        let w = std.ffi.Ptr.from_raw<Wanted>(slot).read()
+        let pool = Mac.pool_push()
+        let text = read_picture(long_text_of(w.path), w.breaks == 1, w.say == 1)
+        let _ = try std.sys.Stdio.write_out(text)
+        Mac.pool_pop(pool)
+        Mac.leave(0)
+    }
+}
+
+/// QR codes win over text, because whoever frames one wants its content. They are looked for first, and
+/// text only if there is none.
+priv fn read_picture(path: str, breaks: bool, say: bool) -> str needs { Mac, std.Unsafe, std.sys.Stdio } {
+    let from = std.perf.now_ns()
+    step(say, from, "reading $path")
+    if Mac.load(c"/System/Library/Frameworks/Vision.framework/Vision", 1) == 0 { step(say, from, "Vision can't be loaded"); return "" }
+    step(say, from, "Vision is loaded")
+    let .Some(data) = Mac.data_file(Mac.data_class(), ns(path)) else { step(say, from, "the picture isn't there"); return "" }
+    let .Some(source) = Mac.picture_source(data, 0) else { step(say, from, "the file isn't a picture"); return "" }
+    let .Some(image) = Mac.whole_picture(source, 0, 0) else { step(say, from, "the picture can't be read"); return "" }
+    step(say, from, "the picture is ${Mac.image_width(image)}x${Mac.image_height(image)}")
     let codes = Mac.new(Mac.class_named(c"VNDetectBarcodesRequest"))
-    let both = Mac.new(Mac.array_class())
-    Mac.add(both, codes)
-    Mac.add(both, text)
-    let reader = Mac.init_reader(Mac.alloc(Mac.class_named(c"VNImageRequestHandler")), image, Mac.new(Mac.dictionary_class()))
-    if !Mac.read_all(reader, both, 0) { return "" }
+    if !perform(image, codes, "codes", say, from) { return "" }
     let found: str = ""
     if Mac.results(codes) is .Some(list) {
+        step(say, from, "${Mac.count(list)} codes")
         for i in 0..Mac.count(list) {
             if Mac.payload(Mac.at(list, i)) is .Some(p) { if found.len() > 0 { found.push("\n") }; found.push(long_text_of(p)) }
         }
     }
     if found.len() > 0 { return found }
+    let text = Mac.new(Mac.class_named(c"VNRecognizeTextRequest"))
+    Mac.set_care(text, 0)
+    Mac.set_correct(text, true)
+    Mac.set_any_language(text, true)
+    if !perform(image, text, "text", say, from) { return "" }
     let words: Vec<core.Word> = []
     if Mac.results(text) is .Some(list) {
+        step(say, from, "${Mac.count(list)} pieces of text")
         for i in 0..Mac.count(list) {
             let one = Mac.at(list, i)
             let best = Mac.best_words(one, 1)
@@ -41,12 +72,24 @@ pub fn read_picture(path: str, breaks: bool) -> str needs { Mac, std.Unsafe } {
     core.in_order(words, breaks)
 }
 
+priv fn perform(image: Obj, request: Obj, name: str, say: bool, from: u64) -> bool needs { Mac, std.sys.Stdio, std.Unsafe } {
+    step(say, from, "looking for $name")
+    let reader = Mac.init_reader(Mac.alloc(Mac.class_named(c"VNImageRequestHandler")), image, Mac.new(Mac.dictionary_class()))
+    let wanted = Mac.new(Mac.array_class())
+    Mac.add(wanted, request)
+    let error: Option<Obj> = .None
+    let ok = Mac.read_all(reader, wanted, mut error)
+    if !ok { step(say, from, "$name failed: ${match error { .Some(e) => text_of(Mac.describe(e)), .None => "no reason given" }}") }
+    ok
+}
+
 /// A second clottr at work. `out` is where it writes to.
 @repr(C) @derive(Copy)
 pub struct Reading { task: Obj, out: Obj, mail: u64, path: Obj }
 
 /// Starts reading a PNG. The answer comes as a `READ` note with the text as data, to be released.
-pub fn start_reading(png: Obj, breaks: bool, mail: u64) -> bool needs { Mac, std.Unsafe } {
+/// With a file to `tell`, the process writes there what it does.
+pub fn start_reading(png: Obj, breaks: bool, mail: u64, tell: str) -> bool needs { Mac, std.Unsafe } {
     let folder = drop_folder()
     let _ = Mac.make_folder(Mac.files(Mac.files_class()), ns(folder), true, 0, 0)
     let path = Mac.retain(ns("$folder/reading ${std.perf.now_ns()}.png"))
@@ -57,6 +100,11 @@ pub fn start_reading(png: Obj, breaks: bool, mail: u64) -> bool needs { Mac, std
     Mac.add(words, ns("--read"))
     Mac.add(words, path)
     Mac.add(words, ns(if breaks { "1" } else { "0" }))
+    if !tell.is_empty() {
+        Mac.add(words, ns("say"))
+        let _ = Mac.write_file(Mac.autorelease(Mac.new(Mac.data_class())), ns(tell), false)
+        if Mac.file_end(Mac.file_class(), ns(tell)) is .Some(h) { Mac.set_errors(task, h) }
+    }
     Mac.set_program(task, Mac.program(Mac.bundle(Mac.bundle_class())))
     Mac.set_words(task, words)
     Mac.set_out(task, pipe)

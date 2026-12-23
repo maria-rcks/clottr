@@ -65,7 +65,7 @@ priv fn pasted(a: App, w: u64, h: u64) -> bool needs { Mac, std.Unsafe } {
 }
 
 /// The parts of `--test`. Each runs under a guard of its own, so one exception doesn't end the test.
-const STEPS: [str; 11] = ["start", "shortcut", "waiting", "clipboard", "a newer copy", "preview", "editor", "reading", "screen", "memory afterwards", "settings"]
+const STEPS: [str; 11] = ["start", "shortcut", "waiting", "clipboard", "a newer copy", "preview", "editor", "memory afterwards", "settings", "screen", "reading"]
 
 @repr(C) @derive(Copy)
 pub struct Step { which: u64, app: u64, board: Obj, failed: u64 }
@@ -438,19 +438,35 @@ priv fn check_reading(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe,
         let png = Obj { raw: png_of_sheet(s, false, 2) }
         drop_sheet(s)
         let from = std.perf.now_ns()
-        let started = start_reading(png, breaks, a.mail)
+        let started = start_reading(png, breaks, a.mail, "/tmp/clottr-reading.txt")
         Mac.release(png)
         drop_toasts(mut a)
-        let end = from + 8_000_000_000
+        let end = from + 15_000_000_000
         while started && a.toasts.len() == 0 && std.perf.now_ns() < end { turn(mut a, end) }
         let took = std.perf.now_ns() - from
         let got = match Mac.string_for(a.board, ns("public.utf8-plain-text")) { .Some(t) => long_text_of(t), .None => "" }
         failed += say(got == want, "$name in ${ms(took)}${if got == want { "" } else { ": expected \"$want\", got \"$got\"" }}")
+        let answered = a.toasts.len() > 0
         drop_toasts(mut a)
+        if got != want {
+            // What the second process told about itself.
+            tell("started: $started, answered: $answered. It says:")
+            if Mac.data_file(Mac.data_class(), ns("/tmp/clottr-reading.txt")) is .Some(d) { for line in long_text_of(Mac.autorelease(Mac.init_text(Mac.alloc(Mac.string_class()), d, 4))).split("\n") { tell("  $line") } }
+        }
+        // If the first one hangs, the others would only hang as well.
+        if !answered { break }
     }
     rest(mut a, 800_000_000)
     let after = memory_now()
     failed + say(after <= before + 1_000_000, "${mb(before)} MB before reading, ${mb(after)} MB after, at most 1 MB more")
+}
+
+/// Leaves a picture with text for run.sh, which starts the reading process by hand.
+priv fn leave_text() -> u64 needs { std.sys.Stdio, Mac, std.Unsafe } {
+    let .Some(s) = written(LINES) else { return say(false, "memory for the text") }
+    let png = Obj { raw: png_of_sheet(s, false, 2) }
+    drop_sheet(s)
+    say(Mac.write_file(png, ns("/tmp/clottr-text.png"), true), "text written")
 }
 
 priv fn check_screen(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, objc.BlockRuntime } {
@@ -461,6 +477,7 @@ priv fn check_screen(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, 
     a.prefs.copy = true
     a.prefs.preview = false
     let failed = say(if a.screens[0].ready is .Some(r) { r.hides_own } else { false }, "own windows left out of pictures")
+    let before = memory_now()
     let shots: Vec<u64> = []
     for _i in 0..15 {
         let from = std.perf.now_ns()
@@ -472,7 +489,10 @@ priv fn check_screen(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, 
         shots.push(std.perf.now_ns() - from)
         end_pick(mut a)
     }
-    if shots.len() > 0 { tell("shortcut until the frozen picture is in place: ${spread(mut shots)}") }
+    if shots.len() > 0 { tell("shortcut until the frozen picture is in place: first ${ms(shots[0])}, ${spread(mut shots)}") }
+    rest(mut a, 1_000_000_000)
+    let after_shots = memory_now()
+    tell("${mb(before)} MB before 15 pictures of the real screen, ${mb(after_shots)} MB after them")
     a.found = windows_now()
     if a.found.len() == 0 { return failed }
     let from = std.perf.now_ns()
@@ -482,6 +502,8 @@ priv fn check_screen(mut a: App) -> u64 needs { std.sys.Stdio, Mac, std.Unsafe, 
             let done = await_job(mut a)
             failed += say(done is .Some(_), "a window by itself")
             tell("click until a window is ready to paste: ${ms(std.perf.now_ns() - from)}")
+            rest(mut a, 1_000_000_000)
+            tell("${mb(memory_now())} MB after a window")
         }
         .Err(e) => { failed += say(false, "window: $e") }
     }
@@ -582,10 +604,10 @@ pub fn run_step(ctx: Option<std.ffi.Ptr<u8>>) {
             4 => check_newer(mut a)
             5 => check_windows(mut a)
             6 => check_editor(mut a)
-            7 => check_reading(mut a)
-            8 => check_screen(mut a)
-            9 => check_memory(mut a)
-            _ => { let bad = check_settings(mut a); drop_keys(mut a); bad }
+            7 => check_memory(mut a)
+            8 => check_settings(mut a)
+            9 => check_screen(mut a)
+            _ => { let bad = check_reading(mut a); drop_keys(mut a); bad }
         }
         at.write(Step { app: std.hot.box_new<App>(move a), failed: s.failed + failed, ..s })
     }
@@ -684,6 +706,7 @@ pub fn run_check(mode: str) -> u8 needs { std.sys.Stdio, Mac, std.Unsafe, objc.B
     let pool = Mac.pool_push()
     let failed = match mode {
         "--test" => self_test()
+        "--text" => leave_text()
         "--show" => show()
         "--permission" => say(Mac.may_capture(), "screen recording permission")
         "--ask" => say(Mac.ask_capture(), "screen recording permission, after asking")

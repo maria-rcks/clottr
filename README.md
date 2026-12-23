@@ -44,7 +44,7 @@ Compile on Linux with Blood 0.0.19 and Clang, then link on a Mac with Apple's co
 ```sh
 tools/build-mac.sh out/mac   # on Linux
 out/mac/link.sh              # on the Mac, makes clottr.app and its test program
-out/mac/run.sh --test        # opens nothing, about 35 seconds
+out/mac/run.sh --test        # opens nothing, about 40 seconds
 ```
 
 `blood test core` tests everything that needs no Mac. `draw DIR pictures` and `tools/check-png.py DIR` read 300 PNGs back with zlib.

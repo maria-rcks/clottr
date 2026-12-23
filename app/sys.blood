@@ -307,13 +307,19 @@ pub shareable extern service Mac {
     // reading text, and the second clottr that does it
     fn load(path: std.ffi.CStr, how: i32) -> u64 = "dlopen"
     fn class_named(name: std.ffi.CStr) -> Obj = "objc_getClass"
+    @c_symbol("clottr_read") fn on_read() -> std.ffi.CFn<fn(u64) -> ()>
+    fn run_loop() = "CFRunLoopRun"
+    fn leave(status: i32) = "_exit"
+    @objc_class("NSFileHandle") fn file_class() -> Obj
+    @objc("fileHandleForWritingAtPath:") fn file_end(cls: Obj, path: Obj) -> Option<Obj> // +NSFileHandle
+    @objc("setStandardError:") fn set_errors(t: Obj, to: Obj) // -NSTask
     @c_symbol("clottr_listen") fn on_listen() -> std.ffi.CFn<fn(u64) -> ()>
     @c_symbol("clottr_heard") fn on_heard() -> std.ffi.CFn<fn(u64) -> ()>
     @objc("setRecognitionLevel:") fn set_care(r: Obj, level: i64) // -VNRecognizeTextRequest
     @objc("setUsesLanguageCorrection:") fn set_correct(r: Obj, on: bool) // -VNRecognizeTextRequest
     @objc("setAutomaticallyDetectsLanguage:") fn set_any_language(r: Obj, on: bool) // -VNRecognizeTextRequest
     @objc("initWithCGImage:options:") fn init_reader(h: Obj, image: Obj, options: Obj) -> Obj // -VNImageRequestHandler
-    @objc("performRequests:error:") fn read_all(h: Obj, requests: Obj, error: u64) -> bool // -VNImageRequestHandler
+    @objc("performRequests:error:") fn read_all(h: Obj, requests: Obj, mut error: Option<Obj>) -> bool // -VNImageRequestHandler
     @objc("results") fn results(r: Obj) -> Option<Obj> // -VNRecognizeTextRequest -VNDetectBarcodesRequest
     @objc("topCandidates:") fn best_words(o: Obj, n: u64) -> Obj // -VNRecognizedTextObservation
     @objc("boundingBox") fn word_box(o: Obj) -> Rect // -VNRecognizedTextObservation

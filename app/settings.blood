@@ -33,6 +33,8 @@ pub fn open_settings(prefs: Prefs, hand: Obj, quiet: bool) -> Settings needs { M
             Mac.add_view(view, name)
         }
         let c = match line.control {
+            // Never shown, only there to keep the numbers.
+            .Hidden => Mac.label(Mac.field_class(), ns(""))
             .Keys => Mac.push_button(Mac.button_class(), ns(prefs.keys[i].text()), hand, act)
             .Folder => Mac.push_button(Mac.button_class(), ns(folder_name(prefs.folder)), hand, act)
             .Text => {
@@ -58,7 +60,7 @@ pub fn open_settings(prefs: Prefs, hand: Obj, quiet: bool) -> Settings needs { M
             }
         }
         Mac.set_frame(c, place)
-        Mac.add_view(view, c)
+        if !(line.control is .Hidden) { Mac.add_view(view, c) }
         controls.push(c)
         i += 1
     }

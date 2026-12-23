@@ -102,6 +102,13 @@ pub fn shoot(r: Ready, mail: u64, index: u64) needs { Mac, std.Unsafe, objc.Bloc
     objc.once_block_release(move block)
 }
 
+/// Takes a picture of 16 by 16 pixels for no screen, so that it is dropped when it comes.
+pub fn warm_up(r: Ready, mail: u64) needs { Mac, std.Unsafe, objc.BlockRuntime } {
+    let small = Ready { config: new_config(16, 16), ..r }
+    shoot(small, mail, std.u64.MAX)
+    Mac.release(small.config)
+}
+
 @c_fn("clottr_shot")
 pub fn shot_arrived(slot: u64) {
     provide { std.Unsafe, Mac } { push(std.ffi.Ptr.from_raw<Shot>(slot).read().mail, SHOT, slot) }

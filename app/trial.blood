@@ -7,7 +7,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } {
     let mode = if args.len() > 0 { args[0].clone() } else { "" }
     provide { std.Unsafe } { provide { clottr.Mac, objc.BlockSys, objc.DarwinBlockRuntime, objc.TryRuntime, objc.Runtime } {
         if args.len() > 2 && mode == "--read" {
-            let _ = try std.sys.Stdio.write_out(clottr.read_picture(args[1], args[2] == "1"))
+            clottr.read_and_end(args[1], args[2] == "1", args.len() > 3)
             return 0
         }
         clottr.run_check(mode)

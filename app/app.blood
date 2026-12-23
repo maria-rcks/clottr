@@ -71,7 +71,7 @@ pub fn start(quiet: bool, board: Obj) -> App needs { Mac, std.Unsafe, objc.Block
         let item = Mac.retain(Mac.bar_item(Mac.bar(Mac.bar_class()), -2.0))
         let button = Mac.button(item)
         // Only its shape counts: macOS colors it to suit the menu bar.
-        if sign(core.LOGO, 64.0, 18.0, 2.0, 0, true) is .Some(drop) {
+        if inked(core.menu_drop(), 0) is .Some(drop) {
             let image = Mac.init_cg_image(Mac.alloc(Mac.image_class()), drop, Spot2 { x: 18.0, y: 18.0 })
             Mac.release(drop)
             Mac.set_template(image, true)
@@ -102,6 +102,7 @@ pub fn take_keys(mut a: App) needs { Mac } {
     if a.quiet { return }
     let menu = Mac.new(Mac.menu_class())
     for (name, tag) in [("Area", DO_AREA), ("Window", DO_WINDOW), ("Screen", DO_SCREEN), ("Same Area", DO_AGAIN), ("Read Text", DO_READ), ("Screen in 3 Seconds", DO_LATER), ("", 0), ("Open…", DO_OPEN), ("Open from Clipboard", DO_PASTE), ("", 0), ("Settings…", DO_SETTINGS), ("", 0), ("Quit clottr", DO_QUIT)] {
+        if tag == DO_READ && !core.READS { continue }
         if name.is_empty() { Mac.add_item(menu, Mac.separator(Mac.item_class())); continue }
         let one = Mac.init_item(Mac.alloc(Mac.item_class()), ns(name), Mac.sel(c"act:"), ns(""))
         Mac.set_target(one, a.hand)
@@ -146,6 +147,9 @@ pub fn build_screens(mut a: App) needs { Mac, std.Unsafe, objc.BlockRuntime } {
     if !Mac.may_capture() { return }
     if ask_content() is .Ok(content) {
         for i in 0..a.screens.len() { a.screens[i].ready = prepare(content, a.screens[i].id, true) }
+        // The first picture of all takes five times as long, while macOS sets up its side. A tiny one that
+        // nobody sees gets that over with.
+        if a.screens.len() > 0 { if a.screens[0].ready is .Some(r) { warm_up(r, a.mail) } }
         Mac.release(content)
     }
 }
@@ -366,7 +370,7 @@ priv fn job_done(mut a: App, job: u64) needs { Mac, std.Unsafe } {
         k -= 1
         if a.to_read[k] == job {
             let _ = a.to_read.swap_remove(k) catch { std.NotFound {} => 0 }
-            if !start_reading(png, a.prefs.breaks, a.mail) { toast(mut a, "No text") }
+            if !start_reading(png, a.prefs.breaks, a.mail, "") { toast(mut a, "No text") }
             Mac.release(png)
             return
         }
@@ -487,7 +491,7 @@ pub fn after_edit(mut a: App, i: u64, what: Outcome) needs { Mac, std.Unsafe } {
             let .Some(f) = picture_now(mut a.editors[i]) else { return }
             let png = Obj { raw: png_of_sheet(f, false, 1) }
             drop_sheet(f)
-            if png.raw == 0 || !start_reading(png, a.prefs.breaks, a.mail) { toast(mut a, "No text") }
+            if png.raw == 0 || !start_reading(png, a.prefs.breaks, a.mail, "") { toast(mut a, "No text") }
             if png.raw != 0 { Mac.release(png) }
         }
         .Changed => copy_edited(mut a, i)
@@ -548,7 +552,7 @@ pub fn act_on(mut a: App, what: u64) needs { Mac, std.Unsafe, objc.BlockRuntime 
             for kind in ["public.png", "public.jpeg", "public.tiff"] { if got is .None { got = Mac.data_for(a.board, ns(kind)) } }
             open_data(mut a, got)
         }
-        9 => { begin_pick(mut a, false); a.pick.reads = a.picking }
+        9 => if core.READS { begin_pick(mut a, false); a.pick.reads = a.picking }
         _ => {}
     }
 }
@@ -613,7 +617,7 @@ priv fn pick_key(mut a: App, e: Obj) needs { Mac, std.Unsafe, objc.BlockRuntime 
     match code {
         53 => end_pick(mut a)
         37 => { a.pick.lens = !a.pick.lens; place(mut a) }
-        17 => { a.pick.reads = !a.pick.reads; place(mut a) }
+        17 => if core.READS { a.pick.reads = !a.pick.reads; place(mut a) }
         36 => {
             if !a.pick.windows { a.pick.area = .Some(a.screens[a.pick.screen].shape.area()) }
             finish_pick(mut a, std.perf.now_ns())

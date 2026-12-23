@@ -724,7 +724,7 @@ priv fn editor_key(mut e: Editor, event: Obj) -> Outcome needs { Mac, std.Unsafe
         }
         if key == "r" { return turn_picture(mut e, 1) }
         if key == "l" { return turn_picture(mut e, 3) }
-        if key == "t" { return .Read }
+        if key == "t" && core.READS { return .Read }
         if key == "h" { e.edit.remember(); e.edit.now.half = !e.edit.now.half; return finish_change(mut e) }
         if key == "0" { e.glass = e.glass.zoomed(natural(e) / e.glass.zoom, middle_x, middle_y); lay_out(mut e) }
         if key == "1" { refit(mut e) }
