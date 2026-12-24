@@ -19,7 +19,7 @@ Measured on an Apple M2. Shottr's memory is from a copy that had been in use for
 ## Build
 
 ```sh
-tools/build-mac.sh out/mac   # on Linux, with Blood 0.0.20, Clang, LLD, LLVM and Python 3
+tools/build-mac.sh out/mac   # on Linux, with Blood 0.0.22, Clang, LLD, LLVM and Python 3
 ./link.sh                    # in that folder on the Mac: makes clottr.app
 ```
 

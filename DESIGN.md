@@ -118,7 +118,7 @@ These fail the build or the test. Raising one is a decision, not a fix.
 
 | | At most | Checked by |
 |---|---|---|
-| App on disk, with everything in it | 600,000 bytes | `build-mac.sh`, `link.sh` |
+| App on disk, with everything in it | 640,000 bytes | `build-mac.sh`, `link.sh` |
 | Memory while waiting, hidden overlay included, and again after 60 pictures, preview and editor | 31 MB | `run.sh --test` |
 | The same once the settings were open, for which macOS keeps what it loaded | 35 MB | `run.sh --test` |
 | Growth between the sixth and the tenth editor in a row, and the same for the settings | 1 MB | `run.sh --test` |

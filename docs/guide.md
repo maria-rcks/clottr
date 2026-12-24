@@ -71,7 +71,7 @@ Scrolling by itself, before-and-after GIFs, uploading, and `clottr://` addresses
 
 ## Build
 
-There is no download yet. You need a Mac with Apple silicon, macOS 15 or later and Apple's command line tools, and a Linux machine on x86-64 with Blood 0.0.20, Clang, LLD, LLVM and Python 3.
+There is no download yet. You need a Mac with Apple silicon, macOS 15 or later and Apple's command line tools, and a Linux machine on x86-64 with Blood 0.0.22, Clang, LLD, LLVM and Python 3.
 
 ```sh
 tools/build-mac.sh out/mac   # on Linux

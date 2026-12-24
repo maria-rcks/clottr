@@ -1,7 +1,9 @@
 _OBJC_EHTYPE_id __Block_copy __Block_release __NSConcreteStackBlock __NSGetEnviron __Unwind_Resume
 ___error ___objc_personality_v0 ___ulock_wait ___ulock_wake __exit __tlv_bootstrap
 _atexit _bzero _clock_gettime_nsec_np _dlsym _dprintf _fcntl _fflush _getenv _getpagesize _getppid _issetugid
+_dlerror
 _madvise _malloc _memcmp _memcpy _memmove _memset _memset_pattern16 _mmap _mprotect _munmap
+_memchr
 _objc_begin_catch _objc_end_catch _objc_getClass _objc_msgSend _objc_release _objc_retain
 _posix_memalign _pthread_atfork _pthread_is_threaded_np _pthread_key_create _pthread_self _pthread_setspecific
 _raise _realloc _sched_yield _sigaction _sigaltstack _sigprocmask _strlen _sysctl _write

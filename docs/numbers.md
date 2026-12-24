@@ -37,4 +37,4 @@ Only clottr's, in milliseconds, all from one run of the self test. A run just be
 
 ## Limits
 
-clottr's build fails above 600,000 bytes, and its test above 31 MB of waiting memory, or 35 MB once the settings were open.
+clottr's build fails above 640,000 bytes (600,000 until Blood 0.0.22, whose code is 34 KB larger), and its test above 31 MB of waiting memory, or 35 MB once the settings were open.

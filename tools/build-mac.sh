@@ -52,7 +52,7 @@ wait $app; wait $trial
 cp logo/clottr.icns "$out/"
 cp "$w/clottr.txt" "$out/messages.txt"
 size=$(($(stat -c %s "$w/clottr") + $(stat -c %s "$out/clottr.icns")))
-echo "about $size bytes in the app, at most 600000"
-[ "$size" -le 600000 ] || { echo "FAIL  too large"; exit 1; }
+echo "about $size bytes in the app, at most 640000"
+[ "$size" -le 640000 ] || { echo "FAIL  too large"; exit 1; }
 cp tools/link.sh tools/run.sh tools/messages.m tools/check-png.py tools/heap-diff.py tools/functions.py tools/Info.plist "$out/"
 du -sh "$out"

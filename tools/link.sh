@@ -26,8 +26,8 @@ make() {
 make clottr "${1:-1}"
 make clottr-test "${1:-1}"
 size=$(find clottr.app -type f -exec stat -f %z {} + | awk '{s += $1} END {print s}')
-echo "clottr.app: $size bytes, at most 600000, $(du -sk clottr.app | cut -f1) KB as du counts"
-[ "$size" -le 600000 ] || { echo "FAIL  clottr.app is too large"; exit 1; }
+echo "clottr.app: $size bytes, at most 640000, $(du -sk clottr.app | cut -f1) KB as du counts"
+[ "$size" -le 640000 ] || { echo "FAIL  clottr.app is too large"; exit 1; }
 codesign -d -r- clottr.app 2>&1 | tail -n 1
 # Last, so that both programs are there even if a header has changed.
 python3 functions.py check functions.txt
