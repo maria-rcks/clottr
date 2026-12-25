@@ -300,7 +300,10 @@ pub struct Room { pub raw: u64, pub slots: u64, pub tokens: u64, pub out: u64 }
 pub fn png_room(w: u64, lines: u64, alpha: bool) -> Room {
     let raw = lines * (1 + w * (if alpha { 4u64 } else { 3u64 }))
     // Noise can't be packed and grows a little.
-    Room { raw, slots: 1 << HASH_BITS.to_u64(), tokens: BLOCK_TOKENS, out: raw + raw / 4 + 4096 }
+    // A token consumes at least one byte. Keep the following buffers
+    // aligned to the Mac's 16 KiB page even for narrow strips.
+    let tokens = std.num.min<u64>(BLOCK_TOKENS, (raw + 4095) / 4096 * 4096)
+    Room { raw, slots: 1 << HASH_BITS.to_u64(), tokens, out: raw + raw / 4 + 4096 }
 }
 
 /// Lines `from..to` of part `a`, which lies inside the picture, as a chunk at the start of `out`. Gives

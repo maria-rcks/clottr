@@ -285,6 +285,22 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { std
     if args.len() > 1 && args[1] == "pictures" { pictures(dir)?; return 0 }
     let s = core.Shape { w: 2560, h: 1664, row: 2560 }
     let px = screen(s.w, s.h)
+    if args.len() > 1 && args[1] == "encode" {
+        std.sys.Fs.write("$dir/screen.raw", raw_of(px))?
+        let times: Vec<u64> = []
+        for i in 0..16 {
+            let from = std.perf.now_ns()
+            let file = core.png(px, s, s.area(), false, 2)
+            let elapsed = std.perf.now_ns() - from
+            if i == 0 {
+                std.sys.Fs.write("$dir/screen.png", file)?
+                std.sys.Stdio.eprintln("clottr: ${file.len()} bytes")
+            } else { times.push(elapsed) }
+        }
+        times.sort()
+        std.sys.Stdio.eprintln("clottr: median ${times[7] / 1000} us")
+        return 0
+    }
     if args.len() > 1 { steps(px, s); return 0 }
     provide { std.tasks.PoolTasks } {
         let times: Vec<u64> = []

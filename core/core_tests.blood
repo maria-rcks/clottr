@@ -85,6 +85,9 @@ priv fn comes_back(px: [u32], s: Shape, a: Area, alpha: bool) -> bool fails { im
 }
 
 test "every pixel comes back from the PNG" {
+    assert png_room(32, 32, false).tokens == 4096
+    assert png_room(32, 32, true).tokens == 8192
+    assert png_room(2560, 70, false).tokens == 32768
     let s = Shape { w: 300, h: 200, row: 320 }
     for kind in 0u64..4 {
         let px = picture(s, kind)

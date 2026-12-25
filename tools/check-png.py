@@ -2,6 +2,31 @@
 DIR holds p0.png with its pixels in p0.raw and so on, from `draw DIR pictures`."""
 import glob, struct, sys, zlib
 
+# Compare in-memory encoders on the same synthetic screen from draw DIR encode.
+if sys.argv[2:] == ['encode']:
+    # The local numbers.py draws charts and shadows Python’s numbers module.
+    if not getattr(sys.flags, "safe_path", False): sys.path.pop(0)
+    import io, time
+    from pathlib import Path
+    from PIL import Image, __version__
+    root = Path(sys.argv[1])
+    raw = (root / 'screen.raw').read_bytes()
+    pixels = Image.frombytes('RGB', (2560, 1664), raw, 'raw', 'BGRX')
+    if Image.open(root / 'screen.png').convert('RGB').tobytes() != pixels.tobytes():
+        sys.exit('clottr pixel mismatch')
+    for level in (1, 6):
+        samples = []
+        for i in range(16):
+            start = time.perf_counter_ns()
+            output = io.BytesIO()
+            pixels.save(output, 'PNG', compress_level=level)
+            elapsed = time.perf_counter_ns() - start
+            if i: samples.append(elapsed)
+        if Image.open(output).tobytes() != pixels.tobytes():
+            sys.exit('Pillow pixel mismatch')
+        print(f'Pillow {__version__} level {level}: {len(output.getvalue())} bytes, median {sorted(samples)[7]//1000} us')
+    sys.exit(0)
+
 bad = 0
 names = glob.glob(sys.argv[1] + '/p*.png')
 for name in names:
