@@ -38,3 +38,22 @@ Only clottr's, in milliseconds, all from one run of the self test. A run just be
 ## Limits
 
 clottr's build fails above 640,000 bytes (600,000 until Blood 0.0.22, whose code is 34 KB larger), and its test above 31 MB of waiting memory, or 35 MB once the settings were open.
+
+## One-thread PNG comparison on Linux
+
+From the project root with Blood 0.0.22 and uv, run
+
+```sh
+dir=$(mktemp -d)
+blood pkg fetch
+blood build draw.main --release -o "$dir/draw"
+"$dir/draw" "$dir" encode
+uv run --no-project --with pillow==13.0.0 python tools/check-png.py "$dir" encode
+```
+
+This compares the serial Blood encoder and Pillow at zlib levels 1 and 6.
+Each starts with the same 2560 × 1664 synthetic screen in its native pixel
+layout. The median covers 15 in-memory encodes after one warm-up. File I/O,
+input preparation and pixel verification are outside the timer. Compare
+bytes as well as time. The encoders choose different filters and metadata.
+These numbers do not measure the parallel Mac clipboard path or Shottr.
